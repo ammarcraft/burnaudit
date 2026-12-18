@@ -2,23 +2,18 @@
 
 import { useMemo, useState, useSyncExternalStore } from "react";
 import {
-  AlertTriangle,
-  ArrowDownRight,
-  CheckCircle2,
+  AlertCircle,
+  Check,
   ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Copy,
   ExternalLink,
-  Layers,
   Plus,
-  Sparkles,
-  Terminal,
   Trash2,
 } from "lucide-react";
 import {
   Bar,
   BarChart,
-  CartesianGrid,
   Cell,
   ResponsiveContainer,
   Tooltip,
@@ -26,14 +21,29 @@ import {
   YAxis,
 } from "recharts";
 import {
+  ALREADY_EFFICIENT_THRESHOLD_USD,
+  AMORTIZED_CACHE_WRITE_REQUESTS,
+  METERLINE_CTA_THRESHOLD_USD,
+  ROUTING_EASY_SHARE,
   analyzeWorkload,
+  calculateBaselineMonthlyCost,
   type LeverId,
+  type ModelOption,
   type WorkloadAnalysisResult,
 } from "@/lib/costEngine";
 import {
+  CURRENCY_CODES,
+  CURRENCY_STORAGE_KEY,
+  FX_DISCLOSURE,
+  formatMoney,
+  isCurrencyCode,
+  type CurrencyCode,
+} from "@/lib/currency";
+import {
   MODELS,
-  PRICING_CHECKED_AT,
+  MODELS_BY_ID,
   getModelPricing,
+  type ModelPricing,
   type ProviderId,
 } from "@/lib/pricing";
 import {
@@ -66,36 +76,69 @@ const PROVIDERS: readonly { id: ProviderId; label: string }[] = [
 ];
 
 const TASK_LABELS: Record<TaskType, string> = {
-  chat: "Chat / Support",
-  classification_extraction: "Classification / Extraction",
+  chat: "Chat & support",
+  classification_extraction: "Classification & triage",
   summarisation: "Summarisation",
-  code_generation: "Code Generation",
-  rag_qa: "RAG / Q&A",
-  agentic_multi_step: "Agentic Multi-Step",
+  code_generation: "Code generation",
+  rag_qa: "RAG & Q&A",
+  agentic_multi_step: "Agentic workflows",
+};
+
+const COMPACT_TASK_LABELS: Record<TaskType, string> = {
+  chat: "Chat",
+  classification_extraction: "Triage",
+  summarisation: "Summary",
+  code_generation: "Code Gen",
+  rag_qa: "RAG",
+  agentic_multi_step: "Agentic",
 };
 
 const QUALITY_LABELS: Record<QualityRequirement, string> = {
-  must_stay_frontier: "Must stay frontier",
-  good_enough: "Good enough (mid+)",
-  cheapest_that_works: "Cheapest that works",
+  must_stay_frontier: "Frontier only",
+  good_enough: "Balanced (mid+)",
+  cheapest_that_works: "Lowest cost",
 };
 
 const PRESETS: readonly PresetDefinition[] = [
   {
     id: "saas-support",
     label: "Over-provisioned SaaS Support",
-    subtitle: "High-volume flagship RAG & ticket triage",
+    subtitle: "3-line helpdesk RAG + triage + digests",
     lines: [
       {
         provider: "openai",
         modelId: "gpt-6.3-astra",
-        requestsPerMonth: 250_000,
-        avgInputTokens: 2_200,
+        requestsPerMonth: 180_000,
+        avgInputTokens: 2_400,
         avgOutputTokens: 450,
         taskType: "rag_qa",
         qualityRequirement: "good_enough",
         repeatedPrefixShare: 0.75,
-        batchEligibleShare: 0.5,
+        batchEligibleShare: 0.3,
+        inferredFields: [],
+      },
+      {
+        provider: "anthropic",
+        modelId: "claude-opus-5-5",
+        requestsPerMonth: 320_000,
+        avgInputTokens: 1_100,
+        avgOutputTokens: 180,
+        taskType: "classification_extraction",
+        qualityRequirement: "cheapest_that_works",
+        repeatedPrefixShare: 0.6,
+        batchEligibleShare: 0.7,
+        inferredFields: [],
+      },
+      {
+        provider: "openai",
+        modelId: "gpt-6.2-sol",
+        requestsPerMonth: 90_000,
+        avgInputTokens: 3_200,
+        avgOutputTokens: 500,
+        taskType: "summarisation",
+        qualityRequirement: "good_enough",
+        repeatedPrefixShare: 0.4,
+        batchEligibleShare: 0.85,
         inferredFields: [],
       },
     ],
@@ -103,30 +146,42 @@ const PRESETS: readonly PresetDefinition[] = [
   {
     id: "coding-assistant",
     label: "Coding Assistant Team",
-    subtitle: "Mixed frontier code-gen + mid-tier PR summaries",
+    subtitle: "Frontier code-gen + PR summaries + IDE chat",
     lines: [
       {
         provider: "anthropic",
         modelId: "claude-opus-5-5",
-        requestsPerMonth: 80_000,
-        avgInputTokens: 3_500,
-        avgOutputTokens: 900,
+        requestsPerMonth: 75_000,
+        avgInputTokens: 3_800,
+        avgOutputTokens: 950,
         taskType: "code_generation",
         qualityRequirement: "must_stay_frontier",
-        repeatedPrefixShare: 0.6,
-        batchEligibleShare: 0.1,
+        repeatedPrefixShare: 0.65,
+        batchEligibleShare: 0.05,
         inferredFields: [],
       },
       {
         provider: "openai",
         modelId: "gpt-6.2-sol",
-        requestsPerMonth: 120_000,
-        avgInputTokens: 1_800,
-        avgOutputTokens: 350,
+        requestsPerMonth: 110_000,
+        avgInputTokens: 2_200,
+        avgOutputTokens: 400,
         taskType: "summarisation",
         qualityRequirement: "good_enough",
-        repeatedPrefixShare: 0.4,
-        batchEligibleShare: 0.65,
+        repeatedPrefixShare: 0.45,
+        batchEligibleShare: 0.6,
+        inferredFields: [],
+      },
+      {
+        provider: "google",
+        modelId: "gemini-4-hydrogen",
+        requestsPerMonth: 140_000,
+        avgInputTokens: 1_600,
+        avgOutputTokens: 300,
+        taskType: "chat",
+        qualityRequirement: "good_enough",
+        repeatedPrefixShare: 0.5,
+        batchEligibleShare: 0.1,
         inferredFields: [],
       },
     ],
@@ -149,6 +204,21 @@ const PRESETS: readonly PresetDefinition[] = [
         inferredFields: [],
       },
     ],
+  },
+];
+
+const INTAKE_EXAMPLES: readonly { label: string; text: string }[] = [
+  {
+    label: "SaaS Support + Triage",
+    text: "We handle 220k support RAG queries/month on gpt-6.3-astra (~2,200 input tokens with a 75% shared KB/system prompt, ~400 output tokens), plus 300k ticket classification calls/month on claude-sonnet-5-5 (~900 in, ~120 out). Quality just needs to be good enough, and ~60% of classification jobs can run in async batch.",
+  },
+  {
+    label: "AI Coding Copilot",
+    text: "Our engineering team sends 85k code generation requests/month to claude-opus-5-5 (3,500 input, 900 output tokens, must stay frontier, 65% repeated repo context) and 120k PR diff summaries/month to gpt-6.2-sol (2,000 in, 350 out, good enough, 50% batchable).",
+  },
+  {
+    label: "Multi-step Research Agent",
+    text: "We run an internal agentic workflow doing 95k multi-step tool calls/month on gemini-4-carbon (~4,500 input tokens, ~700 output tokens). Repeated tool definitions are ~55% of input tokens, latency matters so only 10% is batchable.",
   },
 ];
 
@@ -182,24 +252,51 @@ function createDefaultRow(): EditableWorkloadRow {
   };
 }
 
-function formatUsd(amount: number): string {
-  if (amount >= 1000) {
-    return `$${amount.toLocaleString("en-US", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    })}`;
+function formatCompactCount(count: number): string {
+  if (count >= 1_000_000) {
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   }
-  return `$${amount.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  if (count >= 1_000) {
+    return `${(count / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return count.toLocaleString("en-US");
 }
 
-function formatUsdDetailed(amount: number): string {
-  return `$${amount.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+const CURRENCY_CHANGE_EVENT = "burnaudit-currency-change";
+
+function subscribeCurrency(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === CURRENCY_STORAGE_KEY) {
+      onStoreChange();
+    }
+  };
+  window.addEventListener("storage", handleStorage);
+  window.addEventListener(CURRENCY_CHANGE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", handleStorage);
+    window.removeEventListener(CURRENCY_CHANGE_EVENT, onStoreChange);
+  };
+}
+
+function getClientCurrencySnapshot(): CurrencyCode {
+  try {
+    const stored = window.localStorage.getItem(CURRENCY_STORAGE_KEY);
+    return isCurrencyCode(stored) ? stored : "USD";
+  } catch {
+    return "USD";
+  }
+}
+
+function persistCurrency(next: CurrencyCode): void {
+  try {
+    window.localStorage.setItem(CURRENCY_STORAGE_KEY, next);
+    window.dispatchEvent(new Event(CURRENCY_CHANGE_EVENT));
+  } catch {
+    // Ignore storage quota / privacy mode failures
+  }
 }
 
 const emptySubscribe = () => () => {};
@@ -211,32 +308,117 @@ function useHasMounted(): boolean {
   );
 }
 
-interface WaterfallDatum {
-  stage: string;
-  spend: number;
-  savings: number;
+interface SavingsShareDatum {
+  lever: LeverId;
+  label: string;
+  sharePct: number;
+  savingsUsd: number;
   fill: string;
 }
 
-const WATERFALL_STAGES: readonly {
+interface LedgerRow {
   lever: LeverId;
-  stage: string;
-  fill: string;
-}[] = [
-  { lever: "baseline", stage: "Baseline", fill: "#64748b" },
-  { lever: "model_downgrade", stage: "Right-size", fill: "#38bdf8" },
-  { lever: "prompt_caching", stage: "Caching", fill: "#34d399" },
-  { lever: "batch_processing", stage: "Batch / Off-peak", fill: "#2dd4bf" },
-  { lever: "model_routing", stage: "Routing", fill: "#a78bfa" },
-  { lever: "meterline_commitment", stage: "Meterline -20%", fill: "#f59e0b" },
-];
+  step: string;
+  summary: string;
+  deltaUsd: number;
+  remainingUsd: number;
+}
+
+function buildHumanLeverSummary(
+  lever: LeverId,
+  analysis: WorkloadAnalysisResult,
+  savingsUsd: number,
+  currency: CurrencyCode
+): string {
+  const lineCount = analysis.lines.length;
+  const lineWord = lineCount === 1 ? "line" : "lines";
+
+  switch (lever) {
+    case "baseline": {
+      const uniqueModels = Array.from(
+        new Set(analysis.lines.map((l) => l.currentModel.modelId))
+      );
+      return `Baseline spend across ${lineCount} workload ${lineWord} (${uniqueModels.join(", ")}) at standard list rates.`;
+    }
+    case "model_downgrade": {
+      if (savingsUsd <= 0) {
+        return "Current model choices already meet your quality requirements at the lowest list cost.";
+      }
+      const switchedCount = analysis.lines.filter(
+        (l) => l.recommendedModel.modelId !== l.currentModel.modelId
+      ).length;
+      return `Right-sizes ${switchedCount} workload ${
+        switchedCount === 1 ? "line" : "lines"
+      } to lower-cost eligible models, saving ${formatMoney(savingsUsd, currency)}/mo.`;
+    }
+    case "prompt_caching": {
+      if (savingsUsd <= 0) {
+        return "No caching savings applied because repeated prefix share is 0% or caching is unsupported on the recommended models.";
+      }
+      return `Caches repeated input prefixes on the recommended models (amortized 1 write per ${AMORTIZED_CACHE_WRITE_REQUESTS} requests), saving ${formatMoney(savingsUsd, currency)}/mo.`;
+    }
+    case "batch_processing": {
+      if (savingsUsd <= 0) {
+        return "No batch or off-peak discount applied (0% batch-eligible traffic or unsupported on the recommended models).";
+      }
+      const usesOffPeak = analysis.lines.some(
+        (l) =>
+          l.recommendedModel.batchViaOffPeak && l.line.batchEligibleShare > 0
+      );
+      return usesOffPeak
+        ? `Routes deferrable traffic to batch APIs and DeepSeek off-peak windows without double-counting cached tokens, saving ${formatMoney(savingsUsd, currency)}/mo.`
+        : `Shifts batch-eligible requests to async 50%-discounted batch queues without double-counting cached slices, saving ${formatMoney(savingsUsd, currency)}/mo.`;
+    }
+    case "model_routing": {
+      if (savingsUsd <= 0) {
+        return "Skipped because recommended models are already small-tier or locked to frontier quality.";
+      }
+      const easyPct = Math.round(ROUTING_EASY_SHARE * 100);
+      return `Routes ${easyPct}% of routine requests to the cheapest suitable small model while keeping ${100 - easyPct}% on the primary recommendation.`;
+    }
+    case "meterline_commitment": {
+      return `Applies an assumed 20% Meterline committed capacity discount off the optimised list spend, saving ${formatMoney(savingsUsd, currency)}/mo.`;
+    }
+  }
+}
+
+function buildHumanModelTradeOff(
+  option: ModelOption,
+  currentModel: ModelPricing,
+  baselineCostUsd: number,
+  taskType: TaskType
+): string {
+  if (option.modelId === currentModel.modelId) {
+    return "Retains your current model; already lowest cost for this quality tier.";
+  }
+  const pctDiff =
+    baselineCostUsd > 0
+      ? Math.round(((baselineCostUsd - option.monthlyCost) / baselineCostUsd) * 100)
+      : 0;
+  const pctLabel =
+    pctDiff >= 0 ? `${pctDiff}% lower baseline` : `${Math.abs(pctDiff)}% higher baseline`;
+  const taskName = TASK_LABELS[taskType];
+
+  if (option.tier === currentModel.tier) {
+    return `Same ${option.tier} tier for ${taskName}, at ${pctLabel}.`;
+  }
+  return `Moves from ${currentModel.tier} to ${option.tier} tier for ${taskName}, at ${pctLabel}.`;
+}
 
 export default function BurnAuditApp() {
   const hasMounted = useHasMounted();
-  const [activeTab, setActiveTab] = useState<"manual" | "intake">("manual");
-  const [rows, setRows] = useState<EditableWorkloadRow[]>(() =>
-    toEditableRows(PRESETS[0].lines)
+  const currency = useSyncExternalStore(
+    subscribeCurrency,
+    getClientCurrencySnapshot,
+    (): CurrencyCode => "USD"
   );
+
+  const initialRows = useMemo(() => toEditableRows(PRESETS[0].lines), []);
+  const [rows, setRows] = useState<EditableWorkloadRow[]>(initialRows);
+  const [expandedRowIds, setExpandedRowIds] = useState<Set<string>>(
+    () => new Set(initialRows[0] ? [initialRows[0].id] : [])
+  );
+  const [activeTab, setActiveTab] = useState<"manual" | "intake">("manual");
   const [activePresetId, setActivePresetId] = useState<string | null>(
     PRESETS[0].id
   );
@@ -249,8 +431,6 @@ export default function BurnAuditApp() {
     status?: number;
     message: string;
   } | null>(null);
-
-  const [notesOpen, setNotesOpen] = useState(true);
 
   const validationResult = useMemo(() => {
     const cleanLines = rows.map((row) => {
@@ -268,70 +448,57 @@ export default function BurnAuditApp() {
     return analyzeWorkload(validationResult.data);
   }, [validationResult]);
 
-  const waterfallData: WaterfallDatum[] = useMemo(() => {
+  const savingsShareData: SavingsShareDatum[] = useMemo(() => {
     if (!analysis) {
       return [];
     }
-    let running = analysis.baselineMonthlyCost;
-    return WATERFALL_STAGES.map(({ lever, stage, fill }) => {
-      const savings = analysis.savingsByLever[lever];
-      if (lever !== "baseline") {
-        running = Math.max(0, running - savings);
-      }
+    const items: { lever: LeverId; label: string; fill: string }[] = [
+      { lever: "model_downgrade", label: "Right-sizing", fill: "#34D399" },
+      { lever: "prompt_caching", label: "Caching", fill: "#10B981" },
+      { lever: "batch_processing", label: "Batch / off-peak", fill: "#6EE7B7" },
+      { lever: "model_routing", label: "Routing", fill: "#A7F3D0" },
+      { lever: "meterline_commitment", label: "Meterline -20%", fill: "#71717A" },
+    ];
+    const total = analysis.totalSavings;
+    return items.map((item) => {
+      const savingsUsd = analysis.savingsByLever[item.lever];
+      const sharePct = total > 0 ? (savingsUsd / total) * 100 : 0;
       return {
-        stage,
-        spend: Number(running.toFixed(2)),
-        savings: Number(savings.toFixed(2)),
-        fill,
+        ...item,
+        savingsUsd,
+        sharePct: Number(sharePct.toFixed(1)),
       };
     });
   }, [analysis]);
 
-  const aggregateLevers = useMemo(() => {
+  const ledgerRows: LedgerRow[] = useMemo(() => {
     if (!analysis) {
       return [];
     }
-    const ordered: {
-      lever: LeverId;
-      label: string;
-      savings: number;
-      remainingCost: number;
-      reasons: string[];
-      assumptions: string[];
-    }[] = [];
-
-    let running = analysis.baselineMonthlyCost;
-    const leverMeta: { lever: LeverId; label: string }[] = [
-      { lever: "baseline", label: "Current monthly spend" },
-      { lever: "model_downgrade", label: "Model right-sizing" },
-      { lever: "prompt_caching", label: "Prompt caching (recommended model)" },
-      { lever: "batch_processing", label: "Batch / off-peak scheduling" },
-      { lever: "model_routing", label: "Easy-request routing (60/40)" },
-      { lever: "meterline_commitment", label: "Meterline committed capacity (assumed 20%)" },
+    const steps: { lever: LeverId; step: string }[] = [
+      { lever: "baseline", step: "Baseline" },
+      { lever: "model_downgrade", step: "Model right-sizing" },
+      { lever: "prompt_caching", step: "Prompt caching" },
+      { lever: "batch_processing", step: "Batch / off-peak" },
+      { lever: "model_routing", step: "Model routing" },
+      { lever: "meterline_commitment", step: "Meterline (-20% assumed)" },
     ];
 
-    for (const meta of leverMeta) {
-      const savings = analysis.savingsByLever[meta.lever];
-      if (meta.lever !== "baseline") {
-        running = Math.max(0, running - savings);
+    let running = analysis.baselineMonthlyCost;
+    return steps.map(({ lever, step }) => {
+      const deltaUsd = analysis.savingsByLever[lever];
+      if (lever !== "baseline") {
+        running = Math.max(0, running - deltaUsd);
       }
-      const lineLevers = analysis.lines
-        .map((lr) => lr.levers.find((l) => l.lever === meta.lever))
-        .filter((l): l is NonNullable<typeof l> => Boolean(l));
-
-      ordered.push({
-        lever: meta.lever,
-        label: meta.label,
-        savings,
-        remainingCost: running,
-        reasons: Array.from(new Set(lineLevers.map((l) => l.reason))),
-        assumptions: Array.from(
-          new Set(lineLevers.flatMap((l) => l.assumptions))
-        ),
-      });
-    }
-    return ordered;
-  }, [analysis]);
+      return {
+        lever,
+        step,
+        summary: buildHumanLeverSummary(lever, analysis, deltaUsd, currency),
+        deltaUsd,
+        remainingUsd: running,
+      };
+    });
+  }, [analysis, currency]);
 
   const allWarnings = useMemo(() => {
     if (!analysis) {
@@ -341,10 +508,24 @@ export default function BurnAuditApp() {
   }, [analysis]);
 
   function applyPreset(preset: PresetDefinition) {
-    setRows(toEditableRows(preset.lines));
+    const nextRows = toEditableRows(preset.lines);
+    setRows(nextRows);
+    setExpandedRowIds(new Set(nextRows[0] ? [nextRows[0].id] : []));
     setActivePresetId(preset.id);
     setIntakeNotice(null);
     setActiveTab("manual");
+  }
+
+  function toggleRowExpanded(rowId: string) {
+    setExpandedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) {
+        next.delete(rowId);
+      } else {
+        next.add(rowId);
+      }
+      return next;
+    });
   }
 
   function updateRow(
@@ -383,27 +564,37 @@ export default function BurnAuditApp() {
 
   function addRow() {
     setActivePresetId(null);
-    setRows((prev) => [...prev, createDefaultRow()]);
+    const created = createDefaultRow();
+    setRows((prev) => [...prev, created]);
+    setExpandedRowIds((prev) => new Set(prev).add(created.id));
   }
 
   function duplicateRow(row: EditableWorkloadRow) {
     setActivePresetId(null);
+    const copy: EditableWorkloadRow = {
+      ...row,
+      inferredFields: [...row.inferredFields],
+      id: nextRowId(),
+    };
     setRows((prev) => {
       const idx = prev.findIndex((r) => r.id === row.id);
-      const copy: EditableWorkloadRow = {
-        ...row,
-        inferredFields: [...row.inferredFields],
-        id: nextRowId(),
-      };
       const next = [...prev];
       next.splice(idx + 1, 0, copy);
       return next;
     });
+    setExpandedRowIds((prev) => new Set(prev).add(copy.id));
   }
 
   function removeRow(rowId: string) {
     setActivePresetId(null);
-    setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== rowId) : prev));
+    setRows((prev) =>
+      prev.length > 1 ? prev.filter((r) => r.id !== rowId) : prev
+    );
+    setExpandedRowIds((prev) => {
+      const next = new Set(prev);
+      next.delete(rowId);
+      return next;
+    });
   }
 
   async function handleIntakeSubmit(event: React.FormEvent) {
@@ -441,818 +632,1101 @@ export default function BurnAuditApp() {
         return;
       }
 
+      const parsedRows = toEditableRows(data.lines);
       const totalInferred = data.lines.reduce(
         (acc, line) => acc + line.inferredFields.length,
         0
       );
-      setRows(toEditableRows(data.lines));
+      setRows(parsedRows);
+      setExpandedRowIds(new Set(parsedRows[0] ? [parsedRows[0].id] : []));
       setActivePresetId(null);
       setIntakeNotice(
         `Parsed ${data.lines.length} workload line${
           data.lines.length > 1 ? "s" : ""
-        } from your description.${
+        }.${
           totalInferred > 0
             ? ` ${totalInferred} estimated field${
                 totalInferred > 1 ? "s are" : " is"
-              } badged in amber — review and adjust before sharing.`
+              } marked for review below.`
             : ""
         }`
       );
       setActiveTab("manual");
     } catch {
       setIntakeError({
-        message: "Network error reaching /api/intake. Check your connection or use Manual Workload.",
+        message:
+          "Network error reaching /api/intake. Check your connection or use Manual workload.",
       });
     } finally {
       setIntakeLoading(false);
     }
   }
 
+  const savingsPct =
+    analysis && analysis.baselineMonthlyCost > 0
+      ? Math.round((analysis.totalSavings / analysis.baselineMonthlyCost) * 100)
+      : 0;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Top Header */}
-      <header className="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-400">
-                <Terminal className="h-4 w-4" />
-              </div>
-              <h1 className="text-lg font-semibold tracking-tight text-slate-50">
+    <div className="min-h-screen overflow-x-clip bg-[#0B0C0E] text-zinc-100">
+      {/* Clean Slim Header */}
+      <header className="border-b border-white/[0.07] bg-[#0B0C0E]">
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-baseline gap-2">
+              <h1 className="text-base font-semibold tracking-tight text-white">
                 BurnAudit
               </h1>
-              <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+              <span className="text-xs font-normal text-zinc-500">
                 by Meterline
               </span>
             </div>
-            <p className="text-sm text-slate-400">
-              A free, deterministic LLM API cost audit across model
-              right-sizing, caching, batching, and routing.
+            <p className="text-xs text-zinc-400 sm:text-sm">
+              Deterministic LLM API cost audit across model right-sizing,
+              caching, batching, and routing.
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <a
-              href="#sample-presets"
-              onClick={(e) => {
-                e.preventDefault();
-                setActiveTab("manual");
-                document
-                  .getElementById("sample-presets")
-                  ?.scrollIntoView({ behavior: "smooth" });
-              }}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs text-zinc-500">
+              Rates verified 18 Dec 2026
+            </span>
+
+            <div
+              role="group"
+              aria-label="Display currency"
+              className="inline-flex flex-wrap items-center rounded-md border border-white/[0.07] bg-[#121417] p-0.5"
             >
-              <Layers className="h-3.5 w-3.5 text-amber-400" />
-              Sample audit presets
-            </a>
+              {CURRENCY_CODES.map((code) => {
+                const active = currency === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => persistCurrency(code)}
+                    className={`rounded px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors ${
+                      active
+                        ? "bg-[#181B20] text-white"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {code}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:px-6 lg:py-8">
-        {/* Input Section */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/50">
-          {/* Tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-6">
-            <div className="flex items-center gap-2" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "manual"}
-                onClick={() => setActiveTab("manual")}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                  activeTab === "manual"
-                    ? "bg-slate-800 text-slate-50 shadow-sm ring-1 ring-slate-700"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                Manual Workload
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "intake"}
-                onClick={() => setActiveTab("intake")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                  activeTab === "intake"
-                    ? "bg-slate-800 text-slate-50 shadow-sm ring-1 ring-slate-700"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                Plain-English Intake
-              </button>
+      <main className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:px-6">
+        {/* ABOVE-THE-FOLD 2-COLUMN SPLIT */}
+        <section className="grid items-start gap-6 lg:grid-cols-12">
+          {/* LEFT (7 cols): Underlined Tabs + Presets + Flat Divider-Separated Rows */}
+          <div className="min-w-0 rounded-lg border border-white/[0.07] bg-[#121417] lg:col-span-7">
+            {/* Simple Underlined Tab Bar */}
+            <div className="flex items-center justify-between border-b border-white/[0.07] px-4 sm:px-5">
+              <div className="flex items-center gap-6" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "manual"}
+                  onClick={() => setActiveTab("manual")}
+                  className={`-mb-px border-b-2 py-3 text-sm font-medium transition-colors ${
+                    activeTab === "manual"
+                      ? "border-white text-white"
+                      : "border-transparent text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  Manual workload
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "intake"}
+                  onClick={() => setActiveTab("intake")}
+                  className={`-mb-px border-b-2 py-3 text-sm font-medium transition-colors ${
+                    activeTab === "intake"
+                      ? "border-white text-white"
+                      : "border-transparent text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  Plain-English intake
+                </button>
+              </div>
+
+              <span className="font-mono text-xs tabular-nums text-zinc-500">
+                {rows.length} {rows.length === 1 ? "line" : "lines"}
+              </span>
             </div>
 
-            <span className="font-mono text-xs text-slate-400">
-              {rows.length} workload line{rows.length > 1 ? "s" : ""} · prices
-              checked {PRICING_CHECKED_AT}
-            </span>
-          </div>
-
-          {activeTab === "manual" ? (
-            <div className="space-y-5 p-4 sm:p-6">
-              {/* Presets Bar */}
-              <div id="sample-presets" className="space-y-2">
-                <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
-                  Sample Audit Presets
-                </div>
-                <div className="grid gap-2.5 sm:grid-cols-3">
+            {activeTab === "manual" ? (
+              <div>
+                {/* Clean Pill Presets on One Row */}
+                <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
+                  <span className="mr-1 text-xs font-medium text-zinc-500">
+                    Presets:
+                  </span>
                   {PRESETS.map((preset) => {
                     const isSelected = activePresetId === preset.id;
                     return (
                       <button
                         key={preset.id}
                         type="button"
+                        title={preset.subtitle}
                         onClick={() => applyPreset(preset)}
-                        className={`rounded-lg border px-3.5 py-2.5 text-left transition ${
+                        className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                           isSelected
-                            ? "border-amber-500/60 bg-amber-500/10"
-                            : "border-slate-800 bg-slate-950/70 hover:border-slate-700 hover:bg-slate-900"
+                            ? "border-white/30 bg-[#181B20] text-white"
+                            : "border-white/[0.07] bg-transparent text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200"
                         }`}
                       >
-                        <div className="text-sm font-medium text-slate-100">
-                          {preset.label}
-                        </div>
-                        <div className="mt-0.5 text-xs text-slate-400">
-                          {preset.subtitle}
-                        </div>
+                        {preset.label}
                       </button>
                     );
                   })}
                 </div>
-              </div>
 
-              {intakeNotice && (
-                <div className="flex items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-                  <span>{intakeNotice}</span>
-                  <button
-                    type="button"
-                    onClick={() => setIntakeNotice(null)}
-                    className="text-xs font-medium text-amber-300 underline hover:text-amber-100"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-
-              {/* Editable Lines */}
-              <div className="space-y-4">
-                {rows.map((row, index) => {
-                  const providerModels = MODELS.filter(
-                    (m) => m.provider === row.provider
-                  );
-                  const isInferred = (field: string) =>
-                    row.inferredFields.includes(field);
-
-                  return (
-                    <div
-                      key={row.id}
-                      className="rounded-lg border border-slate-800 bg-slate-950/80 p-4"
-                    >
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-slate-300">
-                            LINE #{index + 1}
-                          </span>
-                          {row.inferredFields.length > 0 && (
-                            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] text-amber-300">
-                              {row.inferredFields.length} estimated
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => duplicateRow(row)}
-                            title="Duplicate row"
-                            className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 transition hover:border-slate-700 hover:text-slate-100"
-                          >
-                            <Copy className="h-3 w-3" />
-                            Duplicate
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeRow(row.id)}
-                            disabled={rows.length === 1}
-                            title="Remove row"
-                            className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                        {/* Provider */}
-                        <label className="block space-y-1">
-                          <span className="flex items-center justify-between text-xs font-medium text-slate-300">
-                            Provider
-                            {isInferred("provider") && <EstimatedBadge />}
-                          </span>
-                          <select
-                            value={row.provider}
-                            onChange={(e) =>
-                              updateRow(row.id, "provider", e.target.value)
-                            }
-                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
-                          >
-                            {PROVIDERS.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        {/* Model */}
-                        <label className="block space-y-1">
-                          <span className="flex items-center justify-between text-xs font-medium text-slate-300">
-                            Model
-                            {isInferred("modelId") && <EstimatedBadge />}
-                          </span>
-                          <select
-                            value={row.modelId}
-                            onChange={(e) =>
-                              updateRow(row.id, "modelId", e.target.value)
-                            }
-                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
-                          >
-                            {providerModels.map((m) => (
-                              <option key={m.modelId} value={m.modelId}>
-                                {m.modelId} ({m.tier})
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        {/* Task Type */}
-                        <label className="block space-y-1">
-                          <span className="flex items-center justify-between text-xs font-medium text-slate-300">
-                            Task Type
-                            {isInferred("taskType") && <EstimatedBadge />}
-                          </span>
-                          <select
-                            value={row.taskType}
-                            onChange={(e) =>
-                              updateRow(row.id, "taskType", e.target.value)
-                            }
-                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
-                          >
-                            {TASK_TYPES.map((t) => (
-                              <option key={t} value={t}>
-                                {TASK_LABELS[t]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        {/* Quality Requirement */}
-                        <label className="block space-y-1">
-                          <span className="flex items-center justify-between text-xs font-medium text-slate-300">
-                            Quality Requirement
-                            {isInferred("qualityRequirement") && (
-                              <EstimatedBadge />
-                            )}
-                          </span>
-                          <select
-                            value={row.qualityRequirement}
-                            onChange={(e) =>
-                              updateRow(
-                                row.id,
-                                "qualityRequirement",
-                                e.target.value
-                              )
-                            }
-                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
-                          >
-                            {QUALITY_REQUIREMENTS.map((q) => (
-                              <option key={q} value={q}>
-                                {QUALITY_LABELS[q]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        {/* Requests/Month */}
-                        <label className="block space-y-1">
-                          <span className="flex items-center justify-between text-xs font-medium text-slate-300">
-                            Requests / month
-                            {isInferred("requestsPerMonth") && (
-                              <EstimatedBadge />
-                            )}
-                          </span>
-                          <input
-                            type="number"
-                            min={1}
-                            step={1000}
-                            value={row.requestsPerMonth}
-                            onChange={(e) =>
-                              updateRow(
-                                row.id,
-                                "requestsPerMonth",
-                                Math.max(0, Math.floor(Number(e.target.value) || 0))
-                              )
-                            }
-                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
-                          />
-                        </label>
-
-                        {/* Avg Input Tokens */}
-                        <label className="block space-y-1">
-                          <span className="flex items-center justify-between text-xs font-medium text-slate-300">
-                            Avg Input Tokens
-                            {isInferred("avgInputTokens") && <EstimatedBadge />}
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            step={100}
-                            value={row.avgInputTokens}
-                            onChange={(e) =>
-                              updateRow(
-                                row.id,
-                                "avgInputTokens",
-                                Math.max(0, Math.floor(Number(e.target.value) || 0))
-                              )
-                            }
-                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
-                          />
-                        </label>
-
-                        {/* Avg Output Tokens */}
-                        <label className="block space-y-1">
-                          <span className="flex items-center justify-between text-xs font-medium text-slate-300">
-                            Avg Output Tokens
-                            {isInferred("avgOutputTokens") && (
-                              <EstimatedBadge />
-                            )}
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            step={50}
-                            value={row.avgOutputTokens}
-                            onChange={(e) =>
-                              updateRow(
-                                row.id,
-                                "avgOutputTokens",
-                                Math.max(0, Math.floor(Number(e.target.value) || 0))
-                              )
-                            }
-                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
-                          />
-                        </label>
-
-                        {/* Repeated Prefix & Batch Sliders */}
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <label className="block space-y-1">
-                            <span className="flex items-center justify-between text-[11px] font-medium text-slate-300">
-                              <span>
-                                Prefix{" "}
-                                <span className="font-mono text-emerald-400">
-                                  {Math.round(row.repeatedPrefixShare * 100)}%
-                                </span>
-                              </span>
-                              {isInferred("repeatedPrefixShare") && (
-                                <EstimatedBadge compact />
-                              )}
-                            </span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.05}
-                              value={row.repeatedPrefixShare}
-                              onChange={(e) =>
-                                updateRow(
-                                  row.id,
-                                  "repeatedPrefixShare",
-                                  Number(e.target.value)
-                                )
-                              }
-                              className="w-full accent-emerald-400"
-                            />
-                          </label>
-
-                          <label className="block space-y-1">
-                            <span className="flex items-center justify-between text-[11px] font-medium text-slate-300">
-                              <span>
-                                Batch{" "}
-                                <span className="font-mono text-amber-400">
-                                  {Math.round(row.batchEligibleShare * 100)}%
-                                </span>
-                              </span>
-                              {isInferred("batchEligibleShare") && (
-                                <EstimatedBadge compact />
-                              )}
-                            </span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.05}
-                              value={row.batchEligibleShare}
-                              onChange={(e) =>
-                                updateRow(
-                                  row.id,
-                                  "batchEligibleShare",
-                                  Number(e.target.value)
-                                )
-                              }
-                              className="w-full accent-amber-400"
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={addRow}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
-                >
-                  <Plus className="h-4 w-4 text-emerald-400" />
-                  Add workload line
-                </button>
-                {!validationResult.success && (
-                  <span className="text-xs text-rose-400">
-                    {validationResult.error.issues[0]?.message ??
-                      "Fix invalid numeric values (requests must be > 0)."}
-                  </span>
-                )}
-              </div>
-            </div>
-          ) : (
-            /* Plain-English Intake Tab */
-            <form onSubmit={handleIntakeSubmit} className="space-y-4 p-4 sm:p-6">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="intake-description"
-                  className="block text-sm font-medium text-slate-200"
-                >
-                  Describe your current LLM API workloads in plain English
-                </label>
-                <p className="text-xs text-slate-400">
-                  Mention providers/models, monthly volume, token sizes, task
-                  types, and whether prompts repeat or jobs can run async.
-                  Estimated fields will be visibly badged for review.
-                </p>
-                <textarea
-                  id="intake-description"
-                  rows={5}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Example: We run about 300k support RAG queries per month on gpt-6.3-astra with a 2,000-token system prompt + KB context and 400-token replies. Quality just needs to be good enough, and ~40% of night-time tickets can run in batch."
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-sm text-slate-100 placeholder:text-slate-600 focus:border-amber-500 focus:outline-none"
-                />
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>{description.trim().length} / 2000 characters (min 15)</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDescription(
-                        "We run 200,000 customer support RAG requests/month on claude-fable-5-2 (~2,200 input tokens with a 75% shared system/KB prefix, ~400 output tokens), quality just needs to be good enough, and 50% of follow-ups can run async batch."
-                      )
-                    }
-                    className="text-amber-400 hover:text-amber-300"
-                  >
-                    Insert sample description
-                  </button>
-                </div>
-              </div>
-
-              {intakeError && (
-                <div className="flex flex-col gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3.5 text-sm text-rose-200 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                    <span>
-                      {intakeError.status ? `HTTP ${intakeError.status}: ` : ""}
-                      {intakeError.message}
-                    </span>
-                  </div>
-                  {intakeError.status === 503 && (
+                {intakeNotice && (
+                  <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] bg-[#181B20] px-4 py-2.5 text-xs text-zinc-300 sm:px-5">
+                    <span>{intakeNotice}</span>
                     <button
                       type="button"
-                      onClick={() => setActiveTab("manual")}
-                      className="shrink-0 rounded border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-100 hover:bg-slate-800"
+                      onClick={() => setIntakeNotice(null)}
+                      className="shrink-0 font-medium text-zinc-400 underline hover:text-white"
                     >
-                      Switch to Manual Workload
+                      Dismiss
                     </button>
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center gap-3">
-                <button
-                  type="submit"
-                  disabled={intakeLoading || description.trim().length < 15}
-                  className="inline-flex items-center gap-2 rounded-md bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  {intakeLoading ? "Parsing workload..." : "Parse into Workload"}
-                </button>
-                <span className="text-xs text-slate-400">
-                  Cost math runs 100% deterministically in TypeScript — never via LLM.
-                </span>
-              </div>
-            </form>
-          )}
-        </section>
-
-        {/* Results Panel */}
-        {analysis && (
-          <section className="space-y-6">
-            {/* Conditional Honest / CTA Banners */}
-            {analysis.isAlreadyEfficient && (
-              <div className="flex items-start gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-100">
-                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
-                <div>
-                  <div className="font-semibold text-emerald-200">
-                    Already well-optimised (&lt; $50/mo list savings found)
                   </div>
-                  <p className="mt-0.5 text-emerald-100/80">
-                    Your current setup captures almost all available model,
-                    caching, and routing efficiencies ({formatUsdDetailed(analysis.nonMeterlineSavings)}/mo
-                    in non-Meterline savings). We will not fabricate extra savings.
-                  </p>
-                </div>
-              </div>
-            )}
+                )}
 
-            {analysis.showMeterlineCta && (
-              <div className="flex flex-col gap-3 rounded-xl border border-amber-500/50 bg-gradient-to-r from-amber-500/15 via-amber-500/5 to-slate-900 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
-                    <ArrowDownRight className="h-4 w-4" />
-                    High-impact savings detected ({formatUsd(analysis.totalSavings)}/mo)
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-300">
-                    Over $1,000/mo in combined list + assumed Meterline 20%
-                    committed capacity savings across {analysis.lines.length}{" "}
-                    workload line{analysis.lines.length > 1 ? "s" : ""}.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled
-                  title="Shareable persisted audit reports arrive in Step 4"
-                  className="shrink-0 cursor-not-allowed rounded-md border border-amber-500/40 bg-slate-900/90 px-3.5 py-2 text-xs font-medium text-amber-200/80"
-                >
-                  Save &amp; Share Report (Coming in Step 4)
-                </button>
-              </div>
-            )}
+                {/* Flat Divider-Separated Workload Rows */}
+                <div className="divide-y divide-white/[0.07]">
+                  {rows.map((row, index) => {
+                    const isExpanded = expandedRowIds.has(row.id);
+                    const providerModels = MODELS.filter(
+                      (m) => m.provider === row.provider
+                    );
+                    const modelMeta = MODELS_BY_ID.get(row.modelId);
+                    const lineBaselineUsd = modelMeta
+                      ? calculateBaselineMonthlyCost(modelMeta, row)
+                      : 0;
+                    const isInferred = (field: string) =>
+                      row.inferredFields.includes(field);
 
-            {/* 4 KPI Cards */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <KpiCard
-                label="Current Monthly Spend"
-                value={formatUsdDetailed(analysis.baselineMonthlyCost)}
-                sublabel="Baseline standard / peak rates"
-                tone="neutral"
-              />
-              <KpiCard
-                label="Optimized List Spend"
-                value={formatUsdDetailed(analysis.optimisedListMonthlyCost)}
-                sublabel={`After model, cache, batch & routing (-${formatUsdDetailed(
-                  analysis.nonMeterlineSavings
-                )})`}
-                tone="sky"
-              />
-              <KpiCard
-                label="With Meterline 20% Offer"
-                value={formatUsdDetailed(analysis.finalMonthlyCost)}
-                sublabel="Assumed 20% offer off optimised list"
-                tone="amber"
-              />
-              <KpiCard
-                label="Total Monthly Savings"
-                value={formatUsdDetailed(analysis.totalSavings)}
-                sublabel={`${formatUsd(analysis.totalSavings * 12)}/yr annualised est.`}
-                tone="emerald"
-              />
-            </div>
-
-            {/* Chart + Step-by-Step Breakdown */}
-            <div className="grid gap-6 lg:grid-cols-12">
-              {/* Recharts Waterfall/Bar Chart */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 sm:p-5 lg:col-span-6">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-100">
-                      Spend Reduction Waterfall
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      Remaining monthly spend after each sequential lever (USD)
-                    </p>
-                  </div>
-                </div>
-                <div className="h-72 w-full">
-                  {hasMounted ? (
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={waterfallData}
-                        margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
-                      >
-                        <CartesianGrid
-                          strokeDasharray="3 3"
-                          stroke="#1e293b"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="stage"
-                          stroke="#94a3b8"
-                          fontSize={11}
-                          tickLine={false}
-                          axisLine={{ stroke: "#334155" }}
-                        />
-                        <YAxis
-                          stroke="#94a3b8"
-                          fontSize={11}
-                          tickLine={false}
-                          axisLine={{ stroke: "#334155" }}
-                          tickFormatter={(val: number) => `$${val}`}
-                        />
-                        <Tooltip
-                          cursor={{ fill: "rgba(148, 163, 184, 0.08)" }}
-                          contentStyle={{
-                            backgroundColor: "#0f172a",
-                            borderColor: "#334155",
-                            borderRadius: "0.5rem",
-                            color: "#f8fafc",
-                            fontSize: "12px",
-                          }}
-                          formatter={(value, _name, item) => {
-                            const numericVal = Number(value ?? 0);
-                            const saved = Number(
-                              (item?.payload as WaterfallDatum | undefined)
-                                ?.savings ?? 0
-                            );
-                            return [
-                              `${formatUsdDetailed(numericVal)} remaining${
-                                saved > 0
-                                  ? ` (-${formatUsdDetailed(saved)} saved)`
-                                  : ""
-                              }`,
-                              "Monthly Spend",
-                            ];
-                          }}
-                        />
-                        <Bar dataKey="spend" radius={[4, 4, 0, 0]}>
-                          {waterfallData.map((entry) => (
-                            <Cell key={entry.stage} fill={entry.fill} />
-                          ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  ) : (
-                    <div className="flex h-full items-center justify-center font-mono text-xs text-slate-500">
-                      Loading chart...
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Step-by-step Lever Breakdown */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 sm:p-5 lg:col-span-6">
-                <h2 className="text-sm font-semibold text-slate-100">
-                  Deterministic Lever Breakdown
-                </h2>
-                <p className="mb-4 text-xs text-slate-400">
-                  Sequential non-double-counting order across {analysis.lines.length}{" "}
-                  line{analysis.lines.length > 1 ? "s" : ""}
-                </p>
-
-                <div className="space-y-3">
-                  {aggregateLevers.map((item) => (
-                    <div
-                      key={item.lever}
-                      className="rounded-lg border border-slate-800/90 bg-slate-950/70 p-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-slate-100">
-                          {item.label}
-                        </span>
-                        <div className="flex items-center gap-3 font-mono text-xs">
-                          {item.lever !== "baseline" && (
-                            <span
-                              className={
-                                item.savings > 0
-                                  ? "text-emerald-400"
-                                  : "text-slate-500"
-                              }
-                            >
-                              -{formatUsdDetailed(item.savings)}/mo
+                    return (
+                      <div key={row.id}>
+                        {/* Strict Single-Line Summary Row on sm+ */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-[#181B20]/60 sm:flex-nowrap sm:gap-3 sm:px-5">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleRowExpanded(row.id)}
+                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="h-4 w-4 shrink-0 text-zinc-500" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+                            )}
+                            <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-500">
+                              #{index + 1}
                             </span>
-                          )}
-                          <span className="rounded bg-slate-900 px-2 py-0.5 text-slate-200">
-                            {formatUsdDetailed(item.remainingCost)}
-                          </span>
+                            <span className="shrink-0 text-xs capitalize text-zinc-400">
+                              {row.provider}
+                            </span>
+                            <span className="min-w-0 truncate font-mono text-xs font-medium text-zinc-100 sm:text-[13px]">
+                              {row.modelId}
+                            </span>
+                            <span className="hidden shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-zinc-400 md:inline">
+                              {formatCompactCount(row.requestsPerMonth)} req ·{" "}
+                              {formatCompactCount(row.avgInputTokens)}/
+                              {formatCompactCount(row.avgOutputTokens)} tok
+                            </span>
+                            <span className="shrink-0 whitespace-nowrap rounded bg-[#181B20] px-2 py-0.5 text-xs text-zinc-300">
+                              {COMPACT_TASK_LABELS[row.taskType]}
+                            </span>
+                            {row.inferredFields.length > 0 && (
+                              <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-amber-300/90">
+                                {row.inferredFields.length} est.
+                              </span>
+                            )}
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="mr-1.5 whitespace-nowrap font-mono text-sm font-medium tabular-nums text-zinc-100">
+                              {formatMoney(lineBaselineUsd, currency)}
+                              <span className="font-sans text-xs font-normal text-zinc-500">
+                                /mo
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => duplicateRow(row)}
+                              title="Duplicate line"
+                              aria-label={`Duplicate line ${index + 1}`}
+                              className="rounded p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeRow(row.id)}
+                              disabled={rows.length === 1}
+                              title="Remove line"
+                              aria-label={`Remove line ${index + 1}`}
+                              className="rounded p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
+
+                        {/* Expanded Row Editor */}
+                        {isExpanded && (
+                          <div className="space-y-4 border-t border-white/[0.07] bg-[#181B20]/70 px-4 py-4 sm:px-5">
+                            <div className="grid gap-4 sm:grid-cols-2">
+                              <label className="block space-y-1.5">
+                                <span className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                                  Provider
+                                  {isInferred("provider") && <EstimatedTag />}
+                                </span>
+                                <select
+                                  value={row.provider}
+                                  onChange={(e) =>
+                                    updateRow(
+                                      row.id,
+                                      "provider",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 focus:border-white/30 focus:outline-none"
+                                >
+                                  {PROVIDERS.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label className="block space-y-1.5">
+                                <span className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                                  Model
+                                  {isInferred("modelId") && <EstimatedTag />}
+                                </span>
+                                <select
+                                  value={row.modelId}
+                                  onChange={(e) =>
+                                    updateRow(
+                                      row.id,
+                                      "modelId",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 font-mono text-xs text-zinc-100 focus:border-white/30 focus:outline-none"
+                                >
+                                  {providerModels.map((m) => (
+                                    <option key={m.modelId} value={m.modelId}>
+                                      {m.modelId} ({m.tier})
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label className="block space-y-1.5">
+                                <span className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                                  Task type
+                                  {isInferred("taskType") && <EstimatedTag />}
+                                </span>
+                                <select
+                                  value={row.taskType}
+                                  onChange={(e) =>
+                                    updateRow(
+                                      row.id,
+                                      "taskType",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 focus:border-white/30 focus:outline-none"
+                                >
+                                  {TASK_TYPES.map((t) => (
+                                    <option key={t} value={t}>
+                                      {TASK_LABELS[t]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label className="block space-y-1.5">
+                                <span className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                                  Quality requirement
+                                  {isInferred("qualityRequirement") && (
+                                    <EstimatedTag />
+                                  )}
+                                </span>
+                                <select
+                                  value={row.qualityRequirement}
+                                  onChange={(e) =>
+                                    updateRow(
+                                      row.id,
+                                      "qualityRequirement",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 focus:border-white/30 focus:outline-none"
+                                >
+                                  {QUALITY_REQUIREMENTS.map((q) => (
+                                    <option key={q} value={q}>
+                                      {QUALITY_LABELS[q]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+
+                            {/* Numeric Inputs with Right-Aligned Units (no duplicate captions) */}
+                            <div className="grid gap-4 sm:grid-cols-3">
+                              <label className="block space-y-1.5">
+                                <span className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                                  Monthly volume
+                                  {isInferred("requestsPerMonth") && (
+                                    <EstimatedTag />
+                                  )}
+                                </span>
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    step={1000}
+                                    value={row.requestsPerMonth}
+                                    onChange={(e) =>
+                                      updateRow(
+                                        row.id,
+                                        "requestsPerMonth",
+                                        Math.max(
+                                          0,
+                                          Math.floor(
+                                            Number(e.target.value) || 0
+                                          )
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] py-2 pl-3 pr-14 font-mono text-sm tabular-nums text-zinc-100 focus:border-white/30 focus:outline-none"
+                                  />
+                                  <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-zinc-500">
+                                    req/mo
+                                  </span>
+                                </div>
+                              </label>
+
+                              <label className="block space-y-1.5">
+                                <span className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                                  Avg input
+                                  {isInferred("avgInputTokens") && (
+                                    <EstimatedTag />
+                                  )}
+                                </span>
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={100}
+                                    value={row.avgInputTokens}
+                                    onChange={(e) =>
+                                      updateRow(
+                                        row.id,
+                                        "avgInputTokens",
+                                        Math.max(
+                                          0,
+                                          Math.floor(
+                                            Number(e.target.value) || 0
+                                          )
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] py-2 pl-3 pr-10 font-mono text-sm tabular-nums text-zinc-100 focus:border-white/30 focus:outline-none"
+                                  />
+                                  <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-zinc-500">
+                                    tok
+                                  </span>
+                                </div>
+                              </label>
+
+                              <label className="block space-y-1.5">
+                                <span className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                                  Avg output
+                                  {isInferred("avgOutputTokens") && (
+                                    <EstimatedTag />
+                                  )}
+                                </span>
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={50}
+                                    value={row.avgOutputTokens}
+                                    onChange={(e) =>
+                                      updateRow(
+                                        row.id,
+                                        "avgOutputTokens",
+                                        Math.max(
+                                          0,
+                                          Math.floor(
+                                            Number(e.target.value) || 0
+                                          )
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] py-2 pl-3 pr-10 font-mono text-sm tabular-nums text-zinc-100 focus:border-white/30 focus:outline-none"
+                                  />
+                                  <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-zinc-500">
+                                    tok
+                                  </span>
+                                </div>
+                              </label>
+                            </div>
+
+                            {/* Clean Neutral/Thin Sliders */}
+                            <div className="grid gap-4 pt-1 sm:grid-cols-2">
+                              <label className="block space-y-2">
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="font-medium text-zinc-300">
+                                    Repeated prefix
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    {isInferred("repeatedPrefixShare") && (
+                                      <EstimatedTag />
+                                    )}
+                                    <span className="font-mono font-medium tabular-nums text-zinc-100">
+                                      {Math.round(
+                                        row.repeatedPrefixShare * 100
+                                      )}
+                                      %
+                                    </span>
+                                  </div>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={1}
+                                  step={0.05}
+                                  value={row.repeatedPrefixShare}
+                                  onChange={(e) =>
+                                    updateRow(
+                                      row.id,
+                                      "repeatedPrefixShare",
+                                      Number(e.target.value)
+                                    )
+                                  }
+                                  className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-emerald-400"
+                                />
+                              </label>
+
+                              <label className="block space-y-2">
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="font-medium text-zinc-300">
+                                    Batch eligible
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    {isInferred("batchEligibleShare") && (
+                                      <EstimatedTag />
+                                    )}
+                                    <span className="font-mono font-medium tabular-nums text-zinc-100">
+                                      {Math.round(row.batchEligibleShare * 100)}
+                                      %
+                                    </span>
+                                  </div>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={1}
+                                  step={0.05}
+                                  value={row.batchEligibleShare}
+                                  onChange={(e) =>
+                                    updateRow(
+                                      row.id,
+                                      "batchEligibleShare",
+                                      Number(e.target.value)
+                                    )
+                                  }
+                                  className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-zinc-200"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <p className="mt-1.5 text-xs text-slate-300">
-                        {item.reasons.join(" ")}
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] px-4 py-3 sm:px-5">
+                  <button
+                    type="button"
+                    onClick={addRow}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#181B20] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2] hover:text-white"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-emerald-400" />
+                    Add workload line
+                  </button>
+                  {!validationResult.success && (
+                    <span className="text-xs text-rose-400">
+                      {validationResult.error.issues[0]?.message ??
+                        "Fix invalid numeric values (requests must be > 0)."}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* Plain-English Intake Tab */
+              <form
+                onSubmit={handleIntakeSubmit}
+                className="space-y-4 p-4 sm:p-5"
+              >
+                <div className="space-y-2">
+                  <label
+                    htmlFor="intake-description"
+                    className="block text-sm font-medium text-zinc-100"
+                  >
+                    Describe your LLM workloads in plain English
+                  </label>
+                  <p className="text-xs text-zinc-400">
+                    Mention providers or models, monthly request volume, average
+                    token counts, task type, and caching/batch flexibility.
+                    Estimated fields will be flagged for review.
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-xs text-zinc-500">Examples:</span>
+                    {INTAKE_EXAMPLES.map((example) => (
+                      <button
+                        key={example.label}
+                        type="button"
+                        onClick={() => {
+                          setDescription(example.text);
+                          setIntakeError(null);
+                        }}
+                        className="rounded-full border border-white/[0.08] bg-[#181B20] px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-white/[0.2] hover:text-white"
+                      >
+                        {example.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <textarea
+                    id="intake-description"
+                    rows={5}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Example: We run 250k support RAG queries/month on gpt-6.3-astra (~2,000 input tokens with 75% shared prefix, ~400 output tokens), quality just needs to be good enough, and 40% can run async batch."
+                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] p-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+                  />
+                  <div className="flex items-center justify-between text-xs text-zinc-500">
+                    <span className="font-mono tabular-nums">
+                      {description.trim().length} / 2,000 chars (min 15)
+                    </span>
+                    {description.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setDescription("")}
+                        className="text-zinc-400 hover:text-zinc-200"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {intakeError && (
+                  <div className="flex flex-col gap-2.5 rounded-md border border-rose-500/30 bg-[#181B20] p-3 text-xs text-rose-200 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                      <span>
+                        {intakeError.status
+                          ? `HTTP ${intakeError.status}: `
+                          : ""}
+                        {intakeError.message}
+                      </span>
+                    </div>
+                    {intakeError.status === 503 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("manual")}
+                        className="shrink-0 rounded border border-white/[0.15] bg-[#121417] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.06]"
+                      >
+                        Switch to manual workload
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={intakeLoading || description.trim().length < 15}
+                    className="rounded-md bg-emerald-400 px-4 py-2 text-sm font-medium text-zinc-950 transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {intakeLoading
+                      ? "Parsing workload..."
+                      : "Parse into workload"}
+                  </button>
+                  <span className="text-xs text-zinc-500">
+                    All cost math executes deterministically in TypeScript.
+                  </span>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* RIGHT (5 cols): Sticky Flat Summary Panel */}
+          <aside className="min-w-0 lg:col-span-5 lg:sticky lg:top-6">
+            {analysis ? (
+              <div className="space-y-4 rounded-lg border border-white/[0.07] bg-[#121417] p-5">
+                {/* Hero Savings Figure */}
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-zinc-400">
+                        Estimated monthly savings
+                      </div>
+                      <div className="mt-1 font-mono text-3xl font-semibold tracking-tight tabular-nums text-emerald-400 sm:text-4xl">
+                        {formatMoney(analysis.totalSavings, currency)}
+                        <span className="text-base font-normal text-zinc-500">
+                          /mo
+                        </span>
+                      </div>
+                    </div>
+
+                    {analysis.baselineMonthlyCost > 0 && (
+                      <span className="rounded border border-white/[0.08] bg-[#181B20] px-2 py-0.5 font-mono text-xs tabular-nums text-zinc-300">
+                        -{savingsPct}% est.
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-zinc-400">
+                    <span className="font-mono tabular-nums text-zinc-300">
+                      {formatMoney(analysis.totalSavings * 12, currency)}/yr
+                    </span>
+                    {currency !== "USD" && (
+                      <span className="font-mono tabular-nums text-zinc-500">
+                        ≈ {formatMoney(analysis.totalSavings, "USD")}/mo
+                      </span>
+                    )}
+                  </div>
+
+                  {savingsPct > 60 && (
+                    <p className="mt-3 border-t border-white/[0.07] pt-2.5 text-xs text-zinc-400">
+                      Assumes cross-provider migration passes your quality
+                      evals.
+                    </p>
+                  )}
+                </div>
+
+                {/* 3 Crisp Hairline-Divided Metrics */}
+                <div className="grid grid-cols-3 divide-x divide-white/[0.07] rounded-md border border-white/[0.07] bg-[#181B20]/60">
+                  <div className="p-3">
+                    <div className="text-[11px] text-zinc-400">Current</div>
+                    <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-zinc-100">
+                      {formatMoney(analysis.baselineMonthlyCost, currency)}
+                    </div>
+                  </div>
+                  <div className="p-3">
+                    <div className="text-[11px] text-zinc-400">
+                      Optimised list
+                    </div>
+                    <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-zinc-100">
+                      {formatMoney(analysis.optimisedListMonthlyCost, currency)}
+                    </div>
+                  </div>
+                  <div className="p-3">
+                    <div className="text-[11px] text-zinc-400">
+                      With Meterline
+                    </div>
+                    <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-emerald-400">
+                      {formatMoney(analysis.finalMonthlyCost, currency)}
+                    </div>
+                    <div className="text-[10px] text-zinc-500">
+                      -20% assumed
+                    </div>
+                  </div>
+                </div>
+
+                {/* Conditional Honest / High-Savings Notices */}
+                {analysis.isAlreadyEfficient && (
+                  <div className="flex items-start gap-2.5 rounded-md border border-white/[0.08] bg-[#181B20] p-3 text-xs text-zinc-300">
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                    <div>
+                      <div className="font-medium text-zinc-100">
+                        Already well-optimised (&lt;{" "}
+                        {formatMoney(ALREADY_EFFICIENT_THRESHOLD_USD, currency)}
+                        /mo list savings
+                        {currency !== "USD" &&
+                          ` · ≈ $${ALREADY_EFFICIENT_THRESHOLD_USD} USD`}
+                        )
+                      </div>
+                      <p className="mt-0.5 text-zinc-400">
+                        Only{" "}
+                        <span className="font-mono tabular-nums text-zinc-200">
+                          {formatMoney(analysis.nonMeterlineSavings, currency)}
+                        </span>
+                        /mo in non-Meterline savings found.
                       </p>
-                      {item.assumptions.length > 0 && (
-                        <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] text-slate-400">
-                          {item.assumptions.map((assumption) => (
-                            <li key={assumption}>{assumption}</li>
-                          ))}
-                        </ul>
+                    </div>
+                  </div>
+                )}
+
+                {analysis.showMeterlineCta && (
+                  <div className="space-y-2.5 rounded-md border border-white/[0.08] bg-[#181B20] p-3">
+                    <div className="text-xs text-zinc-300">
+                      <span className="font-medium text-zinc-100">
+                        High-impact audit (&gt;{" "}
+                        {formatMoney(METERLINE_CTA_THRESHOLD_USD, currency)}/mo
+                        {currency !== "USD" &&
+                          ` · ≈ $${METERLINE_CTA_THRESHOLD_USD.toLocaleString()} USD`}
+                        )
+                      </span>
+                      <p className="mt-0.5 text-zinc-400">
+                        Shareable report links &amp; email delivery coming soon.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full cursor-not-allowed rounded border border-white/[0.08] bg-[#121417] px-3 py-1.5 text-xs font-medium text-zinc-500"
+                    >
+                      Export / Share report
+                    </button>
+                  </div>
+                )}
+
+                {/* Horizontal Savings Share Breakdown (Recharts vertical-layout BarChart) */}
+                <div className="border-t border-white/[0.07] pt-3.5">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-medium text-zinc-300">
+                      Savings share by lever
+                    </span>
+                    <span className="font-mono tabular-nums text-zinc-500">
+                      % of total saved
+                    </span>
+                  </div>
+
+                  {analysis.totalSavings > 0 ? (
+                    <div className="h-44 w-full min-w-0">
+                      {hasMounted ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={savingsShareData}
+                            layout="vertical"
+                            margin={{ top: 2, right: 14, left: 4, bottom: 2 }}
+                          >
+                            <XAxis
+                              type="number"
+                              domain={[0, 100]}
+                              stroke="#71717a"
+                              fontSize={11}
+                              tickLine={false}
+                              axisLine={{ stroke: "rgba(255,255,255,0.07)" }}
+                              tickFormatter={(val: number) => `${val}%`}
+                            />
+                            <YAxis
+                              type="category"
+                              dataKey="label"
+                              width={106}
+                              stroke="#a1a1aa"
+                              fontSize={11}
+                              tickLine={false}
+                              axisLine={false}
+                            />
+                            <Tooltip
+                              cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                              contentStyle={{
+                                backgroundColor: "#181B20",
+                                borderColor: "rgba(255,255,255,0.12)",
+                                borderRadius: "0.375rem",
+                                color: "#f4f4f5",
+                                fontSize: "12px",
+                              }}
+                              formatter={(value, _name, item) => {
+                                const payload = item?.payload as
+                                  | SavingsShareDatum
+                                  | undefined;
+                                const pct = Number(value ?? 0);
+                                const amt = payload?.savingsUsd ?? 0;
+                                return [
+                                  `${formatMoney(amt, currency)}/mo (${pct}%)`,
+                                  "Savings",
+                                ];
+                              }}
+                            />
+                            <Bar
+                              dataKey="sharePct"
+                              minPointSize={6}
+                              barSize={14}
+                              radius={[0, 3, 3, 0]}
+                            >
+                              {savingsShareData.map((entry) => (
+                                <Cell
+                                  key={entry.lever}
+                                  fill={
+                                    entry.savingsUsd > 0
+                                      ? entry.fill
+                                      : "rgba(255,255,255,0.06)"
+                                  }
+                                />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-xs text-zinc-500">
+                          Loading breakdown...
+                        </div>
                       )}
                     </div>
-                  ))}
+                  ) : (
+                    <div className="py-4 text-xs text-zinc-500">
+                      No monthly savings triggers active on current workload.
+                    </div>
+                  )}
                 </div>
-              </div>
-            </div>
 
-            {/* Per-Line Top 3 Recommended Model Cards */}
-            <div className="space-y-4">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-                Top 3 Recommended Models per Workload Line
-              </h2>
+                {/* FX Disclosure */}
+                <p className="border-t border-white/[0.07] pt-3 text-xs leading-relaxed text-zinc-500">
+                  {FX_DISCLOSURE}
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-white/[0.07] bg-[#121417] p-5 text-sm text-zinc-400">
+                Enter valid workload values on the left to calculate monthly
+                spend and savings.
+              </div>
+            )}
+          </aside>
+        </section>
+
+        {/* BELOW THE FOLD: Full-Width Cleanly Stacked Sections */}
+        {analysis && (
+          <div className="space-y-8">
+            {/* SECTION A: Optimization Breakdown (Full-Width Ledger Table) */}
+            <section className="rounded-lg border border-white/[0.07] bg-[#121417]">
+              <div className="border-b border-white/[0.07] px-4 py-4 sm:px-6">
+                <h2 className="text-sm font-semibold text-white">
+                  Optimization breakdown
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Sequential non-double-counting ledger across{" "}
+                  {analysis.lines.length} workload{" "}
+                  {analysis.lines.length === 1 ? "line" : "lines"}.
+                </p>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-white/[0.07] bg-[#181B20]/60 text-xs font-medium text-zinc-400">
+                      <th className="px-4 py-2.5 sm:px-6">Step</th>
+                      <th className="px-4 py-2.5">What changes</th>
+                      <th className="px-4 py-2.5 text-right">Monthly delta</th>
+                      <th className="px-4 py-2.5 text-right sm:px-6">
+                        Remaining
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.07]">
+                    {ledgerRows.map((row) => (
+                      <tr
+                        key={row.lever}
+                        className="transition-colors hover:bg-[#181B20]/40"
+                      >
+                        <td className="whitespace-nowrap px-4 py-3 font-medium text-zinc-100 sm:px-6">
+                          {row.step}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-zinc-300">
+                          {row.summary}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums">
+                          {row.lever === "baseline" ? (
+                            <span className="text-zinc-500">—</span>
+                          ) : row.deltaUsd > 0 ? (
+                            <span className="text-emerald-400">
+                              -{formatMoney(row.deltaUsd, currency)}
+                            </span>
+                          ) : (
+                            <span className="text-zinc-500">
+                              {formatMoney(0, currency)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-medium tabular-nums text-zinc-100 sm:px-6">
+                          {formatMoney(row.remainingUsd, currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Collapsed-by-default Calculation Methodology */}
+              <details className="border-t border-white/[0.07] px-4 py-3 text-xs text-zinc-400 sm:px-6">
+                <summary className="cursor-pointer select-none font-medium text-zinc-300 hover:text-white">
+                  Show calculation methodology
+                </summary>
+                <ul className="mt-2.5 list-disc space-y-1.5 pl-4 leading-relaxed">
+                  <li>
+                    <span className="text-zinc-200">Order of operations:</span>{" "}
+                    Model right-sizing evaluates eligible task tiers first;
+                    prompt caching, batch/off-peak scheduling, and routing then
+                    apply strictly to the post-downgrade spend so savings never
+                    compound twice on the same tokens.
+                  </li>
+                  <li>
+                    <span className="text-zinc-200">
+                      Prompt cache amortization:
+                    </span>{" "}
+                    Repeated prefix tokens assume 1 cache write or cold miss per{" "}
+                    {AMORTIZED_CACHE_WRITE_REQUESTS} requests (95% steady-state
+                    cache hit ratio) using each recommended model&apos;s exact
+                    cache read/write rates.
+                  </li>
+                  <li>
+                    <span className="text-zinc-200">
+                      Non-stacking batch &amp; cache slices:
+                    </span>{" "}
+                    When a provider does not stack batch discounts with prompt
+                    caching (Groq, Anthropic, DeepSeek, Mistral), overlapping
+                    cached+batch tokens take only the better single rate rather
+                    than discounting twice.
+                  </li>
+                  <li>
+                    <span className="text-zinc-200">
+                      60/40 easy-request routing:
+                    </span>{" "}
+                    Applied only when the recommended model is above small tier
+                    and not frontier-locked, routing 60% of routine calls to the
+                    lowest-cost suitable small model.
+                  </li>
+                </ul>
+              </details>
+            </section>
+
+            {/* SECTION B: Recommended Models per Workload Line (Full-Width 3-Col Cards) */}
+            <section className="space-y-4">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Recommended models per workload line
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Top 3 eligible models per line ranked by baseline monthly
+                  cost.
+                </p>
+              </div>
 
               <div className="space-y-4">
                 {analysis.lines.map((lineResult, idx) => (
                   <div
                     key={`${lineResult.currentModel.modelId}-${idx}`}
-                    className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 sm:p-5"
+                    className="rounded-lg border border-white/[0.07] bg-[#121417] p-4 sm:p-5"
                   >
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-sm font-medium text-slate-100">
-                        Line #{idx + 1}:{" "}
-                        <span className="font-mono text-amber-300">
+                    <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-white/[0.07] pb-3">
+                      <div className="text-sm text-zinc-200">
+                        <span className="font-medium text-white">
+                          Line #{idx + 1}
+                        </span>{" "}
+                        <span className="text-zinc-500">·</span>{" "}
+                        <span className="font-mono text-xs text-zinc-300 sm:text-sm">
                           {lineResult.currentModel.modelId}
                         </span>{" "}
-                        <span className="text-slate-400">
+                        <span className="text-zinc-500">→</span>{" "}
+                        <span className="font-mono text-xs font-medium text-emerald-400 sm:text-sm">
+                          {lineResult.recommendedModel.modelId}
+                        </span>
+                        <span className="ml-2 text-xs text-zinc-400">
                           ({TASK_LABELS[lineResult.line.taskType]} ·{" "}
                           {QUALITY_LABELS[lineResult.line.qualityRequirement]})
                         </span>
                       </div>
-                      <div className="font-mono text-xs text-slate-300">
-                        Baseline:{" "}
-                        {formatUsdDetailed(lineResult.baselineMonthlyCost)}/mo →{" "}
-                        Recommended:{" "}
-                        <span className="text-emerald-400">
-                          {lineResult.recommendedModel.modelId}
+
+                      <div className="font-mono text-xs tabular-nums text-zinc-400">
+                        Current:{" "}
+                        <span className="text-zinc-200">
+                          {formatMoney(lineResult.baselineMonthlyCost, currency)}
+                          /mo
                         </span>
                       </div>
                     </div>
 
-                    <div className="grid gap-3 md:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                       {lineResult.topModelOptions.map((option, optIdx) => {
                         const modelMeta = getModelPricing(option.modelId);
+                        const tradeOffText = buildHumanModelTradeOff(
+                          option,
+                          lineResult.currentModel,
+                          lineResult.baselineMonthlyCost,
+                          lineResult.line.taskType
+                        );
+
                         return (
                           <div
                             key={option.modelId}
-                            className={`flex flex-col justify-between rounded-lg border p-3.5 ${
+                            className={`flex flex-col justify-between rounded-md border p-4 ${
                               optIdx === 0
-                                ? "border-emerald-500/40 bg-emerald-500/5"
-                                : "border-slate-800 bg-slate-950/70"
+                                ? "border-emerald-400/35 bg-[#181B20]"
+                                : "border-white/[0.07] bg-[#181B20]/50"
                             }`}
                           >
-                            <div className="space-y-2">
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <div className="font-mono text-xs font-semibold text-slate-100">
+                            <div className="space-y-2.5">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="break-words font-mono text-sm font-medium text-white">
                                     {option.modelId}
                                   </div>
-                                  <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                                  <div className="mt-0.5 text-xs capitalize text-zinc-400">
                                     {option.provider} · {option.tier}
                                   </div>
                                 </div>
-                                <div className="font-mono text-sm font-semibold text-emerald-400">
-                                  {formatUsdDetailed(option.monthlyCost)}/mo
+                                <div className="shrink-0 font-mono text-sm font-semibold tabular-nums text-emerald-400">
+                                  {formatMoney(option.monthlyCost, currency)}
+                                  <span className="text-xs font-normal text-zinc-500">
+                                    /mo
+                                  </span>
                                 </div>
                               </div>
 
-                              <p className="text-xs text-slate-300">
-                                {option.tradeOff}
+                              <div className="font-mono text-xs tabular-nums text-zinc-400">
+                                {formatMoney(modelMeta.inputPer1M, currency, {
+                                  isUnitPrice: true,
+                                })}{" "}
+                                in ·{" "}
+                                {formatMoney(modelMeta.outputPer1M, currency, {
+                                  isUnitPrice: true,
+                                })}{" "}
+                                out / 1M
+                              </div>
+
+                              <p className="text-xs leading-relaxed text-zinc-300">
+                                {tradeOffText}
                               </p>
 
                               {modelMeta.promoAlert && (
-                                <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
-                                  Promo notice: {modelMeta.promoAlert}
-                                </div>
+                                <p className="border-l-2 border-amber-400/60 pl-2.5 text-xs leading-relaxed text-zinc-300">
+                                  {modelMeta.promoAlert}
+                                </p>
                               )}
                             </div>
 
-                            <div className="mt-3 pt-2 border-t border-slate-800/80">
+                            <div className="mt-4 border-t border-white/[0.07] pt-2.5">
                               <a
                                 href={modelMeta.sourceUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:text-sky-300"
+                                className="inline-flex items-center gap-1 text-xs font-medium text-zinc-300 transition-colors hover:text-white"
                               >
-                                Official pricing source
-                                <ExternalLink className="h-3 w-3" />
+                                Pricing docs
+                                <ExternalLink className="h-3 w-3 text-zinc-500" />
                               </a>
                             </div>
                           </div>
@@ -1262,78 +1736,77 @@ export default function BurnAuditApp() {
                   </div>
                 ))}
               </div>
-            </div>
+            </section>
 
-            {/* Pricing Notes & Assumptions Footer Drawer */}
-            <footer className="rounded-xl border border-slate-800 bg-slate-900/40">
-              <button
-                type="button"
-                onClick={() => setNotesOpen((open) => !open)}
-                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-300 hover:text-slate-100 sm:px-5"
-              >
-                <span>
-                  Pricing Notes &amp; Assumptions (checked {PRICING_CHECKED_AT})
-                </span>
-                {notesOpen ? (
-                  <ChevronUp className="h-4 w-4" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" />
-                )}
-              </button>
+            {/* SECTION C: Minimal Pricing Notes & FX Disclosure Accordion */}
+            <footer className="rounded-lg border border-white/[0.07] bg-[#121417]">
+              <details className="group">
+                <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-medium text-zinc-300 hover:text-white sm:px-6">
+                  <span>Pricing notes &amp; FX disclosure</span>
+                  <ChevronDown className="h-4 w-4 text-zinc-500 transition-transform group-open:rotate-180" />
+                </summary>
 
-              {notesOpen && (
-                <div className="space-y-2 border-t border-slate-800 px-4 py-3.5 text-xs text-slate-400 sm:px-5">
-                  <ul className="list-disc space-y-1 pl-4">
+                <div className="space-y-3 border-t border-white/[0.07] px-4 py-4 text-xs leading-relaxed text-zinc-400 sm:px-6">
+                  <ul className="list-disc space-y-1.5 pl-4">
                     <li>
-                      <strong className="text-slate-300">
-                        Verified pricing date:
-                      </strong>{" "}
-                      All 6 providers and 23 models verified on{" "}
-                      {PRICING_CHECKED_AT}.
+                      <span className="text-zinc-200">FX disclaimer:</span>{" "}
+                      {FX_DISCLOSURE}
                     </li>
                     <li>
-                      <strong className="text-slate-300">
+                      <span className="text-zinc-200">
                         DeepSeek off-peak mapping:
-                      </strong>{" "}
+                      </span>{" "}
                       DeepSeek lists no separate Batch API; baseline uses Peak
                       rates, and 24h-deferrable traffic maps to 50%-discounted
-                      Off-Peak scheduling as an explicit assumption.
+                      Off-Peak scheduling.
                     </li>
                     <li>
-                      <strong className="text-slate-300">
+                      <span className="text-zinc-200">
                         Groq non-stacking &amp; exclusions:
-                      </strong>{" "}
-                      Groq Batch API does not stack with prompt caching (
-                      <code className="text-slate-300">
-                        stackCacheWithBatch: false
-                      </code>
-                      ); <code className="text-slate-300">qwen/qwen3.8-27b</code>{" "}
-                      has no prompt caching or Batch API support ($0); Llama
-                      models are Enterprise-only and excluded.
+                      </span>{" "}
+                      Groq Batch API does not stack with prompt caching on{" "}
+                      <span className="font-mono text-zinc-300">
+                        openai/gpt-oss-120b
+                      </span>{" "}
+                      and{" "}
+                      <span className="font-mono text-zinc-300">
+                        openai/gpt-oss-20b
+                      </span>
+                      ;{" "}
+                      <span className="font-mono text-zinc-300">
+                        qwen/qwen3.8-27b
+                      </span>{" "}
+                      has no caching or Batch API support; Llama models are
+                      Enterprise-only and excluded.
                     </li>
                     <li>
-                      <strong className="text-slate-300">
+                      <span className="text-zinc-200">
                         Anthropic tokenizer note:
-                      </strong>{" "}
+                      </span>{" "}
                       Claude 4.7+ newer tokenizer produces ~30% more tokens for
                       the same text compared with legacy tokenizers.
                     </li>
                     <li>
-                      <strong className="text-slate-300">
-                        Meterline 20% offer:
-                      </strong>{" "}
-                      Shown as an explicit assumed 20% committed capacity
-                      discount off optimised list spend, separated from
-                      non-Meterline engineering savings.
+                      <span className="text-zinc-200">
+                        Upcoming Gemini changes:
+                      </span>{" "}
+                      <span className="font-mono text-zinc-300">
+                        gemini-3.8-flash
+                      </span>{" "}
+                      promo pricing doubles starting Jan 1, 2027 (
+                      {formatMoney(1.5, currency, { isUnitPrice: true })} in /{" "}
+                      {formatMoney(7.5, currency, { isUnitPrice: true })} out);
+                      Gemini 4 cache writes cost 1.25x base input starting Jan
+                      12, 2027.
                     </li>
                   </ul>
 
                   {allWarnings.length > 0 && (
-                    <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
-                      <div className="font-semibold text-amber-300">
-                        Active Workload Notices
+                    <div className="border-t border-white/[0.07] pt-3">
+                      <div className="font-medium text-zinc-200">
+                        Active workload notices
                       </div>
-                      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      <ul className="mt-1 list-disc space-y-1 pl-4 text-zinc-400">
                         {allWarnings.map((warning) => (
                           <li key={warning}>{warning}</li>
                         ))}
@@ -1341,53 +1814,22 @@ export default function BurnAuditApp() {
                     </div>
                   )}
                 </div>
-              )}
+              </details>
             </footer>
-          </section>
+          </div>
         )}
       </main>
     </div>
   );
 }
 
-function EstimatedBadge({ compact = false }: { compact?: boolean }) {
+function EstimatedTag() {
   return (
     <span
       title="Estimated by plain-English intake; edit to confirm"
-      className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.2 font-mono text-[10px] font-normal text-amber-300"
+      className="text-[11px] font-medium text-amber-300/90"
     >
-      {compact ? "Est." : "Estimated"}
+      Estimated
     </span>
-  );
-}
-
-function KpiCard({
-  label,
-  value,
-  sublabel,
-  tone,
-}: {
-  label: string;
-  value: string;
-  sublabel: string;
-  tone: "neutral" | "sky" | "amber" | "emerald";
-}) {
-  const valueColor =
-    tone === "emerald"
-      ? "text-emerald-400"
-      : tone === "amber"
-        ? "text-amber-300"
-        : tone === "sky"
-          ? "text-sky-300"
-          : "text-slate-50";
-
-  return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-      <div className="text-xs font-medium text-slate-400">{label}</div>
-      <div className={`mt-1.5 font-mono text-2xl font-semibold ${valueColor}`}>
-        {value}
-      </div>
-      <div className="mt-1 text-xs text-slate-400">{sublabel}</div>
-    </div>
   );
 }
