@@ -3,10 +3,9 @@ import type { WorkloadAnalysisResult } from "./costEngine";
 import type { CurrencyCode } from "./currency";
 import type { Workload } from "./schema";
 
-export interface AuditReportRow {
+export interface AuditReportPublicRow {
   id: string;
   slug: string;
-  email: string | null;
   currency: CurrencyCode;
   workload_json: Workload;
   result_json: WorkloadAnalysisResult;
@@ -15,11 +14,19 @@ export interface AuditReportRow {
   created_at: string;
 }
 
+export interface AuditReportRow extends AuditReportPublicRow {
+  email: string | null;
+}
+
 export interface AuditLeadInsert {
   email: string;
   report_slug: string | null;
   estimated_monthly_savings_usd: number;
   wants_meterline_followup: boolean;
+  wants_price_drop_alert?: boolean;
+  company_name?: string | null;
+  role?: string | null;
+  monthly_spend_band?: string | null;
 }
 
 /**

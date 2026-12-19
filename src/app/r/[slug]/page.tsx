@@ -23,13 +23,16 @@ import {
   buildSavingsShareData,
   formatPromoAlertForCurrency,
 } from "@/lib/reportPresentation";
-import { getSupabaseAdmin, type AuditReportRow } from "@/lib/supabaseAdmin";
+import {
+  getSupabaseAdmin,
+  type AuditReportPublicRow,
+} from "@/lib/supabaseAdmin";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
-async function fetchReport(slug: string): Promise<AuditReportRow | null> {
+async function fetchReport(slug: string): Promise<AuditReportPublicRow | null> {
   if (!REPORT_SLUG_REGEX.test(slug)) {
     return null;
   }
@@ -40,7 +43,7 @@ async function fetchReport(slug: string): Promise<AuditReportRow | null> {
   const { data, error } = await supabase
     .from("audit_reports")
     .select(
-      "id, slug, email, currency, workload_json, result_json, baseline_monthly_usd, savings_monthly_usd, created_at"
+      "id, slug, currency, workload_json, result_json, baseline_monthly_usd, savings_monthly_usd, created_at"
     )
     .eq("slug", slug)
     .maybeSingle();
@@ -48,7 +51,7 @@ async function fetchReport(slug: string): Promise<AuditReportRow | null> {
   if (error || !data) {
     return null;
   }
-  return data as AuditReportRow;
+  return data as AuditReportPublicRow;
 }
 
 export async function generateMetadata({
@@ -63,9 +66,21 @@ export async function generateMetadata({
 
   const report = await fetchReport(slug);
   if (!report) {
+    const fallbackTitle = "Audit Report — BurnAudit by Meterline";
+    const fallbackDesc =
+      "Deterministic LLM API cost audit snapshot across model right-sizing, prompt caching, batching, and routing.";
     return {
-      title: "Audit Report — BurnAudit by Meterline",
+      title: fallbackTitle,
+      description: fallbackDesc,
       openGraph: {
+        title: fallbackTitle,
+        description: fallbackDesc,
+        images: [`/r/${slug}/opengraph-image`],
+      },
+      twitter: {
+        card: "summary_large_image",
+        title: fallbackTitle,
+        description: fallbackDesc,
         images: [`/r/${slug}/opengraph-image`],
       },
     };
@@ -78,15 +93,22 @@ export async function generateMetadata({
     Number(report.savings_monthly_usd) || 0,
     currency
   );
+  const ogTitle = `BurnAudit — Est. ${savingsLabel}/mo savings`;
+  const ogDescription =
+    "Deterministic LLM API cost audit snapshot across model right-sizing, prompt caching, batching, and routing.";
 
   return {
     title: `BurnAudit Report — Est. ${savingsLabel}/mo savings`,
-    description:
-      "Deterministic LLM API cost audit snapshot across model right-sizing, prompt caching, batching, and routing.",
+    description: ogDescription,
     openGraph: {
-      title: `BurnAudit — Est. ${savingsLabel}/mo savings`,
-      description:
-        "Deterministic LLM API cost audit snapshot by Meterline.",
+      title: ogTitle,
+      description: ogDescription,
+      images: [`/r/${slug}/opengraph-image`],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: ogTitle,
+      description: ogDescription,
       images: [`/r/${slug}/opengraph-image`],
     },
   };

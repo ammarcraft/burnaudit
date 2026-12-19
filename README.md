@@ -1,32 +1,33 @@
 # BurnAudit (by Meterline)
 
-**Live App:** https://burnaudit.vercel.app/  
-**Repository:** https://github.com/ammarcraft/burnaudit
+BurnAudit is a free, deterministic LLM API cost audit for engineering leads and AI product teams running production workloads on OpenAI, Anthropic, Google Gemini, DeepSeek, Mistral, and Groq. It calculates sequential, non-double-counting savings across model right-sizing, prompt caching, batch or off-peak scheduling, 60/40 easy-request routing, and assumed Meterline committed-capacity pricing, then produces a shareable `/r/[slug]` report.
 
-BurnAudit is a deterministic, multi-line LLM API cost audit tool built with Next.js `16.5.3` (App Router + Turbopack). Engineering teams enter their monthly LLM workloads manually—or describe them in plain English—to quantify non-double-counting savings across model right-sizing, prompt caching, batch/off-peak scheduling, 60/40 easy-request routing, and assumed Meterline committed-capacity pricing.
+**Live App:** [https://burnaudit.vercel.app/](https://burnaudit.vercel.app/)  
+**Repository:** [https://github.com/ammarcraft/burnaudit](https://github.com/ammarcraft/burnaudit)
 
-## Why BurnAudit Exists
+---
 
-- **Opaque per-feature burn:** Teams often run flagship models (`gpt-6.3-astra`, `claude-fable-5-2`, `claude-opus-5-5`) on routine triage or RAG tasks without seeing how much each lever actually saves.
-- **Double-counting traps:** Naive calculators multiply every discount together (for example, stacking Groq batch discounts onto cached input tokens where stacking is unsupported). BurnAudit runs a strict sequential ledger in pure TypeScript.
-- **Shareable audit artifacts:** Saved reports live at `/r/[slug]` with dynamic `1200x630` OpenGraph cards and optional Resend email summaries.
+## Screenshots & Demo Video
 
-## Core Guarantees
+> **Pending user media additions:** Add the captured PNGs under `docs/screenshots/` and insert the recorded Loom/YouTube demo URL below before final submission.
 
-- **100% deterministic math:** All spend and savings calculations run in [src/lib/costEngine.ts](file:///d:/BurnAudit/src/lib/costEngine.ts) against verified pricing in [src/lib/pricing.ts](file:///d:/BurnAudit/src/lib/pricing.ts) (`23` models across `6` providers, checked `2026-12-18`). No LLM is ever called inside cost math.
-- **Zero client-trusted totals:** `POST /api/reports` ignores any client-computed numbers and recomputes the entire audit server-side before writing to Postgres.
-- **Row-Level Security by default:** Both `audit_reports` and `audit_leads` enable RLS with zero public `anon` policies; server routes authenticate via [src/lib/supabaseAdmin.ts](file:///d:/BurnAudit/src/lib/supabaseAdmin.ts).
-- **Honest low-savings & caveat framing:** Workloads with `< $50/mo` non-Meterline savings trigger an explicit *"Already well-optimized"* banner; Meterline `-20%` is labeled as assumed committed-capacity pricing (not a promo coupon, no autopay).
+- **Demo Video:** `Pending user upload — add final demo video URL here`
+- **Screenshots directory (`docs/screenshots/`):**
+  - `docs/screenshots/01-dashboard-desktop.png` *(add desktop 2-column audit view)*
+  - `docs/screenshots/02-plain-english-intake.png` *(add Plain-English Intake + `Estimated` badges view)*
+  - `docs/screenshots/03-shared-report-og.png` *(add `/r/[slug]` shared report + OG card preview)*
+
+---
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Client["Client Layer (Browser)"]
-        UI["BurnAuditApp.tsx<br/>Manual Builder · Presets<br/>USD / INR / EUR / GBP Switcher"]
+        UI["BurnAuditApp.tsx<br/>Manual Builder · Presets<br/>localStorage · USD/INR/EUR/GBP"]
         INTAKE_UI["Plain-English Intake Tab<br/>Estimated-Field Review Flags"]
-        MODAL["Export / Share Modal<br/>Optional Email + Follow-up Opt-in"]
-        SHARED_VIEW["/r/[slug]/page.tsx<br/>Server Component (PPR)<br/>Read-only Report + not-found.tsx"]
+        MODAL["Export / Share Modal<br/>Email · Company/Role/Spend · Alerts"]
+        SHARED_VIEW["/r/[slug]/page.tsx<br/>Server Component (PPR)<br/>Read-only Report + Twitter/OG"]
         ASSETS["Brand Assets<br/>public/burnaudit-logo.png<br/>public/burnaudit-logo-og.png<br/>src/app/icon.png"]
     end
 
@@ -40,7 +41,7 @@ flowchart LR
 
     subgraph Core["Deterministic Engine & Shared Libs (src/lib)"]
         SCHEMA["schema.ts<br/>Zod Validation & Types"]
-        RL["rateLimit.ts<br/>Rate Limiter (HTTP 429)"]
+        RL["rateLimit.ts<br/>Per-IP + $5/day Cap (HTTP 429)"]
         PRICING["pricing.ts<br/>23 Models · 6 Providers<br/>(Verified 2026-12-18)"]
         ENGINE["costEngine.ts<br/>Right-sizing -> Caching -><br/>Batch -> 60/40 Routing -><br/>Meterline -20% Assumed"]
         FX["currency.ts<br/>FX & Formatting<br/>(INR Lakhs / Crores)"]
@@ -52,7 +53,7 @@ flowchart LR
         GEMINI["Google Gemini API<br/>(GEMINI_API_KEY)<br/>gemini-3.5-flash-lite default"]
         subgraph SUPA["Supabase Postgres · supabase/schema.sql (RLS + service_role grants)"]
             T_REPORTS[("audit_reports<br/>slug · email · currency<br/>workload_json · result_json")]
-            T_LEADS[("audit_leads<br/>email · report_slug FK<br/>wants_meterline_followup")]
+            T_LEADS[("audit_leads<br/>email · company · role · spend<br/>follow-up & price-drop flags")]
         end
         RESEND["Resend Email API<br/>(RESEND_API_KEY)<br/>HTML Summary + Report Link"]
     end
@@ -62,7 +63,6 @@ flowchart LR
         ENV[".env.example / Vercel Env<br/>Server-Only Secrets"]
     end
 
-    %% Client interactions
     UI --> INTAKE_UI
     UI --> MODAL
     UI --> ENGINE
@@ -72,15 +72,13 @@ flowchart LR
     ASSETS --> SHARED_VIEW
     ASSETS --> OG_LOGO
 
-    %% Plain-English Intake flow
     INTAKE_UI -->|"Raw description"| API_INTAKE
     API_INTAKE --> RL
     API_INTAKE --> GEMINI
     GEMINI -->|"Draft lines"| SCHEMA
     SCHEMA -->|"Validated WorkloadLine[]"| INTAKE_UI
 
-    %% Export / Share report flow
-    MODAL -->|"Lines + currency + opt email"| API_REPORTS
+    MODAL -->|"Lines + currency + lead info"| API_REPORTS
     API_REPORTS --> RL
     API_REPORTS --> SCHEMA
     API_REPORTS -->|"Server recompute"| ENGINE
@@ -92,7 +90,6 @@ flowchart LR
     API_REPORTS -->|"If sendEmail=true"| RESEND
     RESEND -.->|"Report URL"| SHARED_VIEW
 
-    %% Shareable report & OG cards
     SHARED_VIEW -->|"Regex check + fetch"| SB_ADMIN
     SHARED_VIEW --> FX
     SHARED_VIEW --> PRESENT
@@ -102,64 +99,76 @@ flowchart LR
     OG_SLUG --> FX
     OG_SLUG --> OG_LOGO
 
-    %% Config & tests
     ENV -.-> Edge
     TESTS -.->|"Guards"| ENGINE
     TESTS -.->|"Guards"| API_REPORTS
     TESTS -.->|"Guards"| API_INTAKE
 ```
 
-## Local Setup
+---
 
-1. Install dependencies:
-   ```bash
-   npm ci
-   ```
-2. Copy `.env.example` to `.env.local` and populate any optional keys you want to exercise locally (the manual calculator and unit tests run with zero external keys):
-   ```bash
-   cp .env.example .env.local
-   ```
-3. If testing report persistence locally, run [supabase/schema.sql](file:///d:/BurnAudit/supabase/schema.sql) in the Supabase SQL Editor.
-4. Start the development server:
-   ```bash
-   npm run dev
-   ```
+## Quick Start
 
-## Environment Variables
+### 1. Install & Run Locally
+
+```bash
+npm ci
+cp .env.example .env.local   # Optional: manual calculator & tests work with zero keys
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000). Run checks anytime:
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+### 2. Deploy
+
+1. Import the GitHub repository on Vercel (`/new/import`).
+2. Run [supabase/schema.sql](./supabase/schema.sql) in the Supabase SQL Editor.
+3. Add optional server environment variables in Vercel Project Settings and redeploy.
+
+### 3. Environment Variables (Names Only)
 
 | Variable | Required? | Purpose |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | Optional (needed for `/api/intake`) | Google Gemini REST API key for Plain-English Intake (`503` graceful fallback if omitted) |
+| `GEMINI_API_KEY` | Optional | Enables `POST /api/intake` (returns `503` gracefully if omitted) |
 | `GEMINI_MODEL` | Optional | Defaults to `gemini-3.5-flash-lite` |
-| `INTAKE_DAILY_CAP` | Optional | Global UTC daily cap for rate-limited endpoints (default `100`) |
-| `SUPABASE_URL` | Optional (needed for `/api/reports` & `/r/[slug]`) | Supabase project API URL (`https://<project-ref>.supabase.co`; also checks `NEXT_PUBLIC_SUPABASE_URL`) |
-| `SUPABASE_SECRET_KEY` | Optional (needed for `/api/reports` & `/r/[slug]`) | Server-only Supabase secret key (also supports legacy `SUPABASE_SERVICE_ROLE_KEY`) |
-| `NEXT_PUBLIC_APP_URL` | Optional | Canonical base URL for share links & `metadataBase` (falls back to `https://burnaudit.vercel.app` / `http://localhost:3000`) |
-| `RESEND_API_KEY` | Optional (needed for email delivery) | Resend API key for HTML audit summaries (report saves succeed even if omitted/failing) |
+| `INTAKE_DAILY_CAP` | Optional | Daily global intake call cap (default `100`, hard-capped under `$5/day`) |
+| `SUPABASE_URL` | Optional | Supabase project API URL (`https://<project-ref>.supabase.co`) |
+| `SUPABASE_SECRET_KEY` | Optional | Server-only Supabase secret key (`service_role` fallback supported) |
+| `NEXT_PUBLIC_APP_URL` | Optional | Canonical base URL for share links & `metadataBase` |
+| `RESEND_API_KEY` | Optional | Enables HTML audit summary emails via Resend |
 | `RESEND_FROM_EMAIL` | Optional | Sender address; defaults to `onboarding@resend.dev` |
 
-## CLI Commands
+---
 
-- `npm run dev` — Start Next.js dev server
-- `npm run lint` — Run ESLint
-- `npm run typecheck` — Run `next typegen && tsc --noEmit`
-- `npm test` — Run all Vitest suites (`vitest run`)
-- `npm run build` — Build production bundle (`next build`)
+## Decisions (5 Non-Trivial Trade-offs)
+
+1. **Pure TypeScript Cost Engine vs. LLM-Generated Estimates:** All pricing math lives in [src/lib/costEngine.ts](./src/lib/costEngine.ts) with zero LLM calls, and `POST /api/reports` recomputes totals server-side while ignoring client numbers. Using an LLM for arithmetic would be faster to prototype, but risks hallucinated savings and irreproducible reports.
+2. **Sequential Non-Double-Counting Pipeline + Non-Stacking Slice Math:** Levers run strictly in order (right-sizing -> caching on the *recommended* model -> batch/off-peak -> 60/40 routing -> Meterline `-20%`), and when `stackCacheWithBatch` is `false` (Groq, Anthropic, DeepSeek, Mistral), overlapping tokens take only the single better rate. This trades slightly more complex code for defensible numbers that never exceed `100%` of baseline.
+3. **RLS + Server-Only `service_role` Persistence vs. Public Anon Policies:** Both `audit_reports` and `audit_leads` block public `anon` reads/writes via RLS, routing everything through `src/lib/supabaseAdmin.ts` while stripping `email` and `company_name` from public `/r/[slug]` queries. This prevents scraping lead emails via Supabase's REST endpoint.
+4. **Non-Blocking Resend Delivery (`emailStatus: 'failed'`):** If Resend rejects an address (e.g., `403` sandbox domain restriction on `onboarding@resend.dev`), `POST /api/reports` still returns HTTP `201` with the persisted `/r/[slug]` URL instead of failing the save.
+5. **Deferring the Per-Model Water-Usage Estimator:** After auditing vendor disclosures (OpenAI Dec 9, 2026 ChatGPT-only report vs. Google on-site cooling vs. Mistral full LCA), we excluded per-model water estimates rather than mixing incompatible boundaries or inventing numbers for Anthropic, DeepSeek, and Groq (see [RETRO.md](./RETRO.md)).
+
+---
 
 ## Documentation Index
 
-| Document | Purpose |
-| --- | --- |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | System & sequence diagrams, security boundaries, and complete file map |
-| [BUILD_LOG.md](./BUILD_LOG.md) | Chronological build log, hours reconciliation, incident table, and verification evidence |
-| [DEVLOG.md](./DEVLOG.md) | Day-by-day engineering diary referencing real git commits, trade-offs, and pivots |
-| [PROMPTS.md](./PROMPTS.md) | Curated prompt & specification log across build, debug, and `/api/intake` extraction |
-| [RETRO.md](./RETRO.md) | Retrospective, production incidents, and deferred water-usage estimator rationale |
-| [PRICING_SOURCES.md](./PRICING_SOURCES.md) | Verified pricing tables and official URLs for 6 providers / 23 models (checked `2026-12-18`) |
-| [MODEL_TIERS.md](./MODEL_TIERS.md) | Quality tier matrix across all 23 models and 6 task types |
-| [CUSTOMER_CONVERSATIONS.md](./CUSTOMER_CONVERSATIONS.md) | Three async WhatsApp discovery interviews, honest limitations, and driven copy fixes |
-| [TESTS.md](./TESTS.md) | Full inventory of 5 Vitest files (24 tests), CLI checks, and live smoke-test matrix |
-| [GTM.md](./GTM.md) | Go-to-market wedge, ICP, distribution channels, and explicit assumptions |
-| [UNIT_ECONOMICS.md](./UNIT_ECONOMICS.md) | Verified free-tier prototype infra costs vs modeled Meterline commercial spread |
-| [LANDING_COPY.md](./LANDING_COPY.md) | Exact UI headlines, presets, caveats, OG card copy, and Resend email copy |
-| [METRICS.md](./METRICS.md) | North Star metric, funnel instrumentation (`audit_reports` / `audit_leads`), targets, and V2 roadmap |
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — System & sequence diagrams, stack choices, `$5/day` bounds, and `10k/day` scaling plan
+- [BUILD_LOG.md](./BUILD_LOG.md) — Chronological 6-day engineering log, worked hours, incident table, and verification evidence
+- [DEVLOG.md](./DEVLOG.md) — Commit-by-commit technical diary and pivots
+- [RETRO.md](./RETRO.md) — Structured 5-question retrospective and deferred water-estimator analysis
+- [TESTS.md](./TESTS.md) — Complete Vitest inventory (`25` tests across `5` files) and live verification matrix
+- [PRICING_SOURCES.md](./PRICING_SOURCES.md) — Official verified pricing URLs and rates (`checked 2026-12-18`)
+- [MODEL_TIERS.md](./MODEL_TIERS.md) — 23-model × 6-task quality tier matrix with source references and judgment notes
+- [PROMPTS.md](./PROMPTS.md) — Full `/api/intake` Gemini extraction prompt, Zod schema, and prompt evolution
+- [GTM.md](./GTM.md) — ICP, trigger moment, communities, 30-day `$0` launch plan, and Meterline-exclusive channel
+- [UNIT_ECONOMICS.md](./UNIT_ECONOMICS.md) — Prototype infra costs, conversion math, CAC, and `$1M ARR` 18-month math
+- [CUSTOMER_CONVERSATIONS.md](./CUSTOMER_CONVERSATIONS.md) — Three discovery interviews (Aniket, Gulshan, Aryan) and driven product fixes
+- [LANDING_COPY.md](./LANDING_COPY.md) — Hero copy, CTAs, social proof policy, and 5-question FAQ
+- [METRICS.md](./METRICS.md) — North Star metric, 3 input drivers, instrumentation plan, and pivot threshold

@@ -1,45 +1,51 @@
 # BurnAudit Test & Verification Inventory
 
-## Automated Vitest Suite (`npm test` -> `vitest run`)
+**Total automated tests:** **25 passing tests** across **5 Vitest files** (`8` on the deterministic cost engine, `6` on report persistence/email, `4` on LLM intake parsing & rate limiting, `4` on multi-currency formatting, `3` on strict Zod schema validation).
 
-**Status:** **5 test files, 24/24 tests passing** (verified after the final code commit `085796e`).
+## How to Run Tests & Checks
 
-| File | Tests | Coverage |
-| --- | ---: | --- |
-| `tests/schema.test.ts` | 3 | Valid multi-line workload parsing & default `inferredFields: []`; rejection of `repeatedPrefixShare` / `batchEligibleShare` `> 1`; strict rejection of unknown keys |
-| `tests/costEngine.test.ts` | 8 | All 23 models mapped across `MODEL_TASK_TIERS`; exact `$700/mo` baseline (`100k` reqs, `1k` in / `500` out on `claude-sonnet-5-5`); `claude-haiku-5-5` `>100k` (incl. `$0.05/MTok` cache hit) & OpenAI `>272k` thresholds; top 3 eligible downgrade recommendations; caching evaluated on *recommended* model; non-double-counting on `openai/gpt-oss-120b` (`stackCacheWithBatch: false`) and `$0` cache / `$0` batch on `qwen/qwen3.8-27b`; routing skipped (`$0`) when `small` or `must_stay_frontier`; `isAlreadyEfficient` (`<$50/mo`) and `showMeterlineCta` (`>$1,000/mo`) flags |
-| `tests/currency.test.ts` | 4 | Static FX rates (`USD: 1`, `INR: 92.33`, `EUR: 0.9342`, `GBP: 0.7814`); `en-IN` lakh/crore grouping (`₹1,23,456`, `₹1,23,45,678`); compact chart ticks (`₹1.2L`, `₹45k`, `$1.2k`); non-zero precision (`isUnitPrice: true`) for tiny rates (`$0.003`, `$0.0005`, `$0.0125`) |
-| `tests/intake.test.ts` | 4 | `POST /api/intake` HTTP `400` on empty/short descriptions (`< 15` chars); graceful HTTP `503` when `GEMINI_API_KEY` is missing; HTTP `429` after exceeding `10` req/IP limit and `INTAKE_DAILY_CAP`; `200` mocked Gemini response parsed, Zod-validated, and returned with `inferredFields` |
-| `tests/reports.test.ts` | 5 | `POST /api/reports` HTTP `400` on invalid lines/email/unknown `modelId`; graceful HTTP `503` when Supabase is unconfigured; HTTP `429` when per-IP limit is exceeded; server-side recomputation ignoring tampered client totals (`999,999`) with HTTP `201` + slug and graceful `emailStatus: 'failed'` on Resend `403`; `currency: 'INR'` persistence + `₹` lakh/crore HTML email formatting with zero `$` leaks and `#34D399` fallback link color |
-
----
-
-## Local CLI Verification Matrix
-
-| Check | Command | Exit Code | Notes |
-| --- | --- | ---: | --- |
-| Linter | `npm run lint` (`eslint`) | `0` | Zero errors or warnings across `src/` and `tests/` |
-| Typecheck | `npm run typecheck` (`next typegen && tsc --noEmit`) | `0` | Generates Next.js route types then validates strict TypeScript |
-| Unit & API Tests | `npm test` (`vitest run`) | `0` | 5 files, 24 tests passed (note: Vitest emits a harmless CJS/ESM config-loader warning for `vitest.config.ts`) |
-| Production Build | `npm run build` (`next build`) | `0` | Next.js `16.5.3` Turbopack build; `/` Static, `/api/intake` & `/api/reports` & OG images Dynamic, `/r/[slug]` Partial Prerender |
+```bash
+npm test         # Runs `vitest run` across all 5 test files
+npm run lint     # Runs ESLint across src/ and tests/
+npm run typecheck # Runs `next typegen && tsc --noEmit`
+npm run build    # Runs Next.js 16.5.3 Turbopack production build
+```
 
 ---
 
-## Manual Production Smoke-Test Matrix (`https://burnaudit.vercel.app/`)
+## Complete Automated Test Inventory
 
-| Scenario | Verified Behavior |
-| --- | --- |
-| Manual Workload + Presets | All 3 presets (`Over-provisioned SaaS Support`, `Coding Assistant Team`, `Already-Efficient Triage`) update KPIs, horizontal bars, ledger rows, and top 3 model cards deterministically |
-| Plain-English Intake | Tested live with `GEMINI_API_KEY` set on Vercel; parsed description into structured rows with `Estimated` tags |
-| Currency Switching (`USD/INR/EUR/GBP`) | Persists across reload via `localStorage` without hydration warnings; INR displays `₹` lakh/crore grouping |
-| Save & Share (`/api/reports` -> `/r/[slug]`) | Returns HTTP `201`, writes to `audit_reports` and `audit_leads` via `service_role`, and renders read-only `/r/[slug]` |
-| Resend Email Delivery | Verified HTTP `201` + email delivery to founder test inbox (`onboarding@resend.dev`) |
-| OG Social Cards | Verified `/opengraph-image` and `/r/[slug]/opengraph-image` render `1200x630` PNGs with the real BurnAudit logo and `INR ` prefix for INR reports |
+### 1. `tests/costEngine.test.ts` (8 tests — Deterministic Cost Engine)
+1. **23-model catalog & task-tier coverage:** Verifies `MODELS` contains all 23 verified models across 6 providers and every model exists in `MODEL_TASK_TIERS`.
+2. **Exact baseline spend math:** Verifies `100,000` requests at `1,000` input / `500` output tokens on `claude-sonnet-5-5` equals `$700.00/mo`.
+3. **Long-context threshold switching:** Verifies `claude-haiku-5-5` switching above `100,000` input tokens (including `$0.05/MTok` cache hit rate) and `gpt-6-luna` switching above `272,000` input tokens.
+4. **Model right-sizing & top 3 options:** Verifies `gpt-6.3-astra` downgrades to `mistral-small-2603` for `good_enough` `rag_qa` and returns 3 sorted eligible alternatives with provider, tier, cost, and trade-off.
+5. **Caching applied strictly to recommended model:** Proves caching savings are computed against the downgraded recommended model (`mistral-large-4`), not the original expensive model (`claude-fable-5-2`).
+6. **Non-double-counting proof (Groq non-stacking & unsupported models):** Verifies `qwen/qwen3.8-27b` returns `$0` caching and `$0` batch, and `openai/gpt-oss-120b` (`stackCacheWithBatch: false`) with `50%` prefix + `100%` batch lands on `$16.50` (never stacking below `50%` batch) while `baselineMonthlyCost - sum(lever.savings) === finalMonthlyCost`.
+7. **Routing skip rules (`$0`):** Verifies routing returns `$0` when already on `small` tier (`ministral-3b-2512`) or locked to `must_stay_frontier`.
+8. **Report threshold flags:** Verifies `isAlreadyEfficient: true` when non-Meterline savings `< $50/mo`, and `showMeterlineCta: true` when total savings `> $1,000/mo`.
 
----
+### 2. `tests/intake.test.ts` (4 tests — Plain-English LLM Intake Validation & Guardrails)
+1. **Input validation (`HTTP 400`):** Rejects empty or `< 15`-character descriptions.
+2. **Missing `GEMINI_API_KEY` fallback (`HTTP 503`):** Returns a clear error directing users to Manual Workload instead of crashing or faking LLM output.
+3. **Rate limit & daily cap (`HTTP 429`):** Enforces `IP_MAX_REQUESTS` (`10` req/`10` min per IP) and `INTAKE_DAILY_CAP`.
+4. **LLM output parsing & Zod validation (`HTTP 200`):** Parses a mocked Gemini response, validates against `WorkloadSchema` and `MODELS_BY_ID`, and preserves `inferredFields`.
 
-## Remaining Non-Blocking Gaps
+### 3. `tests/schema.test.ts` (3 tests — Strict Schema Validation)
+1. **Valid multi-line workload:** Accepts multi-line workloads and defaults omitted `inferredFields` to `[]`.
+2. **Share bounds rejection:** Rejects `repeatedPrefixShare` or `batchEligibleShare` `> 1`.
+3. **Strict unknown-key rejection:** Rejects unrecognized fields on `WorkloadLineSchema`.
 
-- **No headless Playwright E2E suite:** UI interactions and production routes were verified via manual smoke tests and Vitest route-handler tests rather than an automated browser suite.
-- **Resend sandbox limitation:** In tests and production without a verified custom sending domain, non-owner recipient emails trigger Resend `403` (handled gracefully as `emailStatus: 'failed'` while still saving and returning the `/r/[slug]` URL).
-- **Local `eslint` peer warning:** `eslint` `^10` shows a peer dependency range warning against `eslint-config-next@16.5.3` plugins (`^9`) during `npm ci`, without affecting `npm run lint` (`exit 0`).
+### 4. `tests/currency.test.ts` (4 tests — Multi-Currency Display)
+1. **Static FX conversion:** Verifies `USD: 1`, `INR: 92.33`, `EUR: 0.9342`, `GBP: 0.7814`.
+2. **Indian lakh/crore grouping:** Verifies `en-IN` formatting (`₹1,23,456`, `₹1,23,45,678`) plus `EUR`/`GBP`.
+3. **Compact chart ticks:** Verifies `₹1.2L`, `₹45k`, `$1.2k`, `$45k`, and `$0`.
+4. **Tiny unit-price precision:** Confirms `isUnitPrice: true` preserves up to 4 decimals (`$0.003`, `$0.0005`, `$0.0125`) without rounding to zero.
+
+### 5. `tests/reports.test.ts` (6 tests — Persistence, Server Recompute & Resend)
+1. **Payload validation (`HTTP 400`):** Rejects empty lines, invalid emails, and unknown `modelId`s.
+2. **Missing Supabase fallback (`HTTP 503`):** Returns clear unconfigured persistence message.
+3. **Per-IP rate limit (`HTTP 429`):** Blocks abuse beyond `10` requests per window.
+4. **Server recomputation & Resend `403` fallback (`HTTP 201`):** Ignores tampered client totals (`999,999`), saves recomputed USD values, and returns `emailStatus: 'failed'` cleanly when Resend rejects (`403`).
+5. **INR consistency in export & email:** Confirms `currency: 'INR'` persistence and `₹` lakh/crore HTML email formatting with zero `$` leaks and `#34D399` link color.
+6. **Extended lead fields & column fallback:** Confirms `companyName`, `role`, `monthlySpendBand`, and `wantsPriceDropAlert` persist and fall back cleanly to base columns on `42703` missing-column errors.

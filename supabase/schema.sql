@@ -23,6 +23,10 @@ create table if not exists public.audit_leads (
   report_slug text references public.audit_reports(slug) on delete set null,
   estimated_monthly_savings_usd numeric not null,
   wants_meterline_followup boolean not null default false,
+  wants_price_drop_alert boolean not null default false,
+  company_name text,
+  role text,
+  monthly_spend_band text,
   created_at timestamptz not null default now()
 );
 
@@ -30,7 +34,6 @@ create table if not exists public.audit_leads (
 grant usage on schema public to service_role;
 grant select, insert on table public.audit_reports to service_role;
 grant select, insert on table public.audit_leads to service_role;
-
 
 -- Enable Row Level Security on both tables with NO public anon read/write policies.
 alter table public.audit_reports enable row level security;

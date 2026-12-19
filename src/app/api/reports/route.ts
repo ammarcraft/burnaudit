@@ -5,9 +5,15 @@ import { z } from "zod";
 import { analyzeWorkload, type WorkloadAnalysisResult } from "@/lib/costEngine";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { MODELS_BY_ID } from "@/lib/pricing";
-import { checkIntakeRateLimit, getClientIp } from "@/lib/rateLimit";
+import { checkReportRateLimit, getClientIp } from "@/lib/rateLimit";
 import { WorkloadLineSchema } from "@/lib/schema";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+
+const optionalTrimmedString = (maxLen: number) =>
+  z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    z.string().trim().max(maxLen).optional()
+  );
 
 const ReportRequestSchema = z.object({
   lines: z
@@ -19,8 +25,12 @@ const ReportRequestSchema = z.object({
     (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
     z.string().trim().email("Please enter a valid email address.").optional()
   ),
+  companyName: optionalTrimmedString(120),
+  role: optionalTrimmedString(80),
+  monthlySpendBand: optionalTrimmedString(60),
   sendEmail: z.boolean().optional().default(false),
   wantsMeterlineFollowup: z.boolean().optional().default(false),
+  wantsPriceDropAlert: z.boolean().optional().default(false),
 });
 
 export type EmailStatus = "sent" | "failed" | "skipped" | "unconfigured";
@@ -151,7 +161,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const clientIp = getClientIp(request);
-  const rateLimit = checkIntakeRateLimit(clientIp);
+  const rateLimit = checkReportRateLimit(clientIp);
   if (!rateLimit.allowed) {
     const message =
       rateLimit.reason === "daily_cap"
@@ -182,7 +192,16 @@ export async function POST(request: Request): Promise<NextResponse> {
   // Recompute strictly server-side; ignore any client-supplied totals
   const analysis = analyzeWorkload({ lines: canonicalLines });
   const slug = generateSlug();
-  const { currency, email, sendEmail, wantsMeterlineFollowup } = parsed.data;
+  const {
+    currency,
+    email,
+    companyName,
+    role,
+    monthlySpendBand,
+    sendEmail,
+    wantsMeterlineFollowup,
+    wantsPriceDropAlert,
+  } = parsed.data;
 
   const { error: reportError } = await supabase.from("audit_reports").insert({
     slug,
@@ -203,15 +222,46 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   if (email) {
-    const { error: leadError } = await supabase.from("audit_leads").insert({
+    const baseLeadPayload = {
       email,
       report_slug: slug,
       estimated_monthly_savings_usd: analysis.totalSavings,
       wants_meterline_followup: wantsMeterlineFollowup,
-    });
+    };
+
+    const extendedLeadPayload = {
+      ...baseLeadPayload,
+      wants_price_drop_alert: wantsPriceDropAlert,
+      company_name: companyName ?? null,
+      role: role ?? null,
+      monthly_spend_band: monthlySpendBand ?? null,
+    };
+
+    const { error: leadError } = await supabase
+      .from("audit_leads")
+      .insert(extendedLeadPayload);
+
     if (leadError) {
-      // Do not fail report creation if lead insert fails
-      console.error("Failed to insert audit_leads row:", leadError.message);
+      // Fall back cleanly to base columns if optional ALTER TABLE migration has not run yet
+      const isMissingColumn =
+        leadError.code === "42703" ||
+        leadError.code === "PGRST204" ||
+        /column/i.test(leadError.message);
+
+      if (isMissingColumn) {
+        const { error: fallbackError } = await supabase
+          .from("audit_leads")
+          .insert(baseLeadPayload);
+        if (fallbackError) {
+          console.error(
+            "[api/reports] Failed to insert audit_leads fallback row:",
+            fallbackError.message
+          );
+        }
+      } else {
+        // Do not fail report creation if lead insert fails
+        console.error("Failed to insert audit_leads row:", leadError.message);
+      }
     }
   }
 

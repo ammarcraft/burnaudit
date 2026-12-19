@@ -2,40 +2,37 @@
 
 ## 1. Ideal Customer Profile (ICP)
 
-- **Primary ICP:** Engineering leads, AI product teams, and startups spending **> $1,000/month** on metered LLM APIs (Anthropic, OpenAI, Google Gemini, DeepSeek, Mistral, Groq) across multiple production features (RAG Q&A, ticket triage, PR summarization, code generation, agentic workflows).
-- **Secondary / Early-Funnel Builders:** Indie developers, automation engineers (e.g., n8n workflow builders from `CUSTOMER_CONVERSATIONS.md`), and international teams (India / EU / UK) who budget in `INR`, `EUR`, or `GBP` while providers bill in `USD`.
-- **Why BurnAudit excludes free-tier consumer chat users:** As verified in `CUSTOMER_CONVERSATIONS.md` (Gulshan and Aryan on `$0` free tiers), developers on consumer subscriptions or free quotas do not feel metered API bill pressure yet; BurnAudit explicitly surfaces `< $50/mo` honest *"Already well-optimized"* guidance instead of manufacturing fake urgency.
+- **Exact Job Title & Company Stage:** **VP of Engineering, Head of AI Platform, or Staff AI Engineer at Series A–B B2B SaaS companies (20–150 employees)** spending **$2,500–$25,000+/month** on metered OpenAI or Anthropic APIs across production features (support RAG, ticket classification, PR summarization, or coding copilots).
+- **Trigger Moment:** The monthly OpenAI/Anthropic invoice jumps 2x–3x after launching an agentic or RAG workflow, or the CFO asks engineering to cut gross COGS before a board review.
+- **What They Search For:** `"reduce OpenAI API bill"`, `"Anthropic prompt caching calculator"`, `"LLM model routing cost savings"`, and `"Claude vs Gemini token pricing comparison"`.
 
 ---
 
-## 2. Core Acquisition Wedge
+## 2. Specific Communities, Newsletters, Discords & X Lists
 
-1. **Zero-Friction Free Audit (`/`):** No login, no credit card, and no API key connection required. Visitors inspect realistic 3-line presets or describe their stack in plain English (`POST /api/intake`) and immediately see deterministic savings above the fold.
-2. **Shareable Executive Artifact (`/r/[slug]` + `1200x630` OG Card):** Engineering champions save a server-recomputed snapshot (`POST /api/reports`) and drop the `/r/[slug]` link into Slack, Linear, or a founder email so budget owners see the exact ledger breakdown, official provider pricing links, and quality-eval caveats.
-3. **High-Impact Meterline Opt-In (`> $1,000/mo` savings):** When total savings exceed `$1,000/mo`, BurnAudit highlights the optional committed-capacity inquiry checkbox (*"Ask Meterline about committed-capacity pricing (optional — no autopay)"*, unchecked by default) and records opted-in leads in `audit_leads`.
-
----
-
-## 3. Insights Grounded in `CUSTOMER_CONVERSATIONS.md`
-
-| Discovery Signal | GTM & Product Response |
-| --- | --- |
-| **3/3 feared output quality degradation** (Aniket, Gulshan, Aryan) | Frame every savings figure as an estimate paired with *"run your own quality evals before downgrading"* and note prompt-tuning effort. |
-| **3/3 rejected blind savings claims & fake reviews** | Never fabricate testimonials; link directly to official provider pricing docs (`PRICING_SOURCES.md`) and show transparent non-double-counting math. |
-| **2/3 confused `-20%` with promo coupons or autopay traps** | Label Meterline `-20%` explicitly as *"Assumed committed-capacity pricing (not a promo coupon, no autopay)"* across the UI, `/r/[slug]`, and email summaries. |
-| **3/3 lacked per-feature token burn visibility** | Support multi-line per-feature breakdowns (RAG vs triage vs summaries) with Plain-English Intake (`inferredFields` badges) so teams can estimate feature-level burn in 60 seconds. |
+- **Communities & Discords:** Latent Space Discord (`#ai-engineering`), MLOps Community Slack (`#llm-ops` and `#cost-optimization`), LangChain Discord, and r/LocalLLaMA + r/LLMDevs on Reddit.
+- **Newsletters:** *Latent Space* (swyx & Alessio), *Simon Willison's Newsletter*, *Ben's Bites*, and *TLDR AI* (developer tool launches).
+- **X Lists & Threads:** Curated AI Infrastructure & Inference Eng lists (engineers discussing vLLM, Groq, OpenRouter, and Anthropic caching benchmarks).
 
 ---
 
-## 4. Launch Channels (Modeled Plan)
+## 3. Concrete 30-Day `$0`-Budget Plan to Reach the First 100 Users
 
-- **Developer & AI Engineering Communities:** Share interactive preset links and open-source methodology posts on Hacker News (`Show HN`), Reddit (`r/LocalLLaMA`, `r/LangChain`, `r/nextjs`), and X/LinkedIn targeting teams complaining about GPT/Claude token bills.
-- **Founder / CTO Direct Outreach:** Lead with a pre-built `/r/[slug]` audit modeled on a team's public AI workflow description rather than cold generic sales copy.
-- **Ecosystem Integrations (Post-MVP):** Support OpenRouter model/latency comparisons (requested by Aniket in `CUSTOMER_CONVERSATIONS.md`) and automated CI/SDK token telemetry import.
+- **Days 1–5 (Publish Technical Tear-Down + Open Benchmarks):** Publish a breakdown post (*"Why naive LLM cost calculators double-count caching and batching"*) referencing `PRICING_SOURCES.md` and linking to `https://burnaudit.vercel.app/` with the 3-line `"Over-provisioned SaaS Support"` preset preloaded.
+- **Days 6–12 (`Show HN` + Targeted Community Drops):** Post on Hacker News (`Show HN`), MLOps Community Slack, and Latent Space Discord offering deterministic multi-line audits (plus INR/EUR/GBP budget views for non-US engineering leads).
+- **Days 13–22 (20 Pre-Built `/r/[slug]` Teardowns):** Identify 20 Series A–B engineering leads posting publicly about LLM latency/bill spikes on X and Hacker News; generate tailored `/r/[slug]` audit snapshots with their approximate stack and DM the read-only link instead of a cold pitch.
+- **Days 23–30 (Follow-Up & Price-Drop Loop):** Follow up with teams who saved a `/r/[slug]` report or opted into `"Tell me when prices drop for my stack"`, prioritizing updates around the Jan 1, 2027 `gemini-3.8-flash` and Jan 12, 2027 Gemini 4 cache-write pricing changes.
 
 ---
 
-## 5. Explicit Assumptions & Risks
+## 4. One Distribution Channel Only Meterline Can Use
 
-- **Assumption (unvalidated with paid buyers yet):** All 3 discovery interviews so far were with student/intern builders (`#1` unverified intern billing scope; `#2`/`#3` `$0` free tier). Conversion from `/r/[slug]` to paid Meterline committed-capacity contracts remains an unproven hypothesis until tested with `> $1,000/mo` API spenders.
-- **Competitive risk:** Providers regularly cut list prices (e.g., `gemini-3.8-flash` promo schedule) and launch native routing; BurnAudit must keep `PRICING_SOURCES.md` fresh to retain trust.
+**Meterline Committed-Capacity & Cloud-Spend Review Pipeline:** Whenever Meterline reviews a prospect's existing cloud/AI spend or runs an outbound committed-capacity quote, account engineers can generate a branded `/r/[slug]` BurnAudit ledger showing *both* the engineering list savings (right-sizing + caching + batching) and the incremental `-20%` Meterline committed-capacity tier side-by-side. Competitor calculators stop at list optimization; only Meterline can attach a real capacity offer directly beneath the engineering savings waterfall.
+
+---
+
+## 5. Good Week-1 Target Numbers (Targets Only — Not Achieved Metrics)
+
+- **35+** unique saved `/r/[slug]` audit reports (`audit_reports` rows)
+- **10+** high-impact audits with `> $1,000/mo` estimated savings (`showMeterlineCta = true`)
+- **8+** email captures (`audit_leads` rows), including **3+** explicit `wants_meterline_followup = true` inquiries and **2+** `< $50/mo` price-drop signups

@@ -1,5 +1,11 @@
 /**
- * In-memory per-IP sliding-window rate limiter + daily global call cap.
+ * In-memory per-IP sliding-window rate limiter + daily global call/spend cap.
+ *
+ * Hard $5/day Gemini spend protection:
+ * - Default INTAKE_DAILY_CAP is 100 calls/day.
+ * - Even if INTAKE_DAILY_CAP is raised via env, worst-case spend per call
+ *   (<=2,000 input tokens @ $0.30/1M + <=1,024 output tokens @ $2.50/1M = ~$0.00316)
+ *   is hard-capped at MAX_INTAKE_DAILY_SPEND_USD ($5/day -> <=1,582 calls/day).
  *
  * Note: This protects single-instance and demo deployments only.
  * Multi-instance production deployments should replace this with shared
@@ -9,6 +15,14 @@
 export const IP_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 export const IP_MAX_REQUESTS = 10;
 export const DEFAULT_INTAKE_DAILY_CAP = 100;
+export const INTAKE_MAX_OUTPUT_TOKENS = 1024;
+export const MAX_INTAKE_OUTPUT_TOKENS = INTAKE_MAX_OUTPUT_TOKENS;
+export const MAX_INTAKE_DAILY_SPEND_USD = 5;
+export const WORST_CASE_COST_PER_INTAKE_USD =
+  (2_000 * 0.3 + INTAKE_MAX_OUTPUT_TOKENS * 2.5) / 1_000_000;
+export const HARD_MAX_DAILY_INTAKE_CALLS = Math.floor(
+  MAX_INTAKE_DAILY_SPEND_USD / WORST_CASE_COST_PER_INTAKE_USD
+);
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -18,9 +32,23 @@ export interface RateLimitResult {
   remainingDaily: number;
 }
 
-const ipRequests = new Map<string, number[]>();
-let currentUtcDate = "";
-let dailyCallCount = 0;
+interface LimiterBucket {
+  ipRequests: Map<string, number[]>;
+  currentUtcDate: string;
+  dailyCallCount: number;
+}
+
+const intakeBucket: LimiterBucket = {
+  ipRequests: new Map(),
+  currentUtcDate: "",
+  dailyCallCount: 0,
+};
+
+const reportBucket: LimiterBucket = {
+  ipRequests: new Map(),
+  currentUtcDate: "",
+  dailyCallCount: 0,
+};
 
 function getUtcDateKey(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10);
@@ -35,7 +63,7 @@ export function getIntakeDailyCap(): number {
   if (!Number.isFinite(parsed) || parsed < 0) {
     return DEFAULT_INTAKE_DAILY_CAP;
   }
-  return Math.floor(parsed);
+  return Math.min(Math.floor(parsed), HARD_MAX_DAILY_INTAKE_CALLS);
 }
 
 export function getClientIp(request: Request): string {
@@ -53,18 +81,19 @@ export function getClientIp(request: Request): string {
   return "unknown";
 }
 
-export function checkIntakeRateLimit(
+function checkBucketRateLimit(
+  bucket: LimiterBucket,
   ip: string,
-  nowMs: number = Date.now()
+  dailyCap: number,
+  nowMs: number
 ): RateLimitResult {
   const dateKey = getUtcDateKey(nowMs);
-  if (dateKey !== currentUtcDate) {
-    currentUtcDate = dateKey;
-    dailyCallCount = 0;
+  if (dateKey !== bucket.currentUtcDate) {
+    bucket.currentUtcDate = dateKey;
+    bucket.dailyCallCount = 0;
   }
 
-  const dailyCap = getIntakeDailyCap();
-  if (dailyCallCount >= dailyCap) {
+  if (bucket.dailyCallCount >= dailyCap) {
     return {
       allowed: false,
       reason: "daily_cap",
@@ -74,7 +103,7 @@ export function checkIntakeRateLimit(
   }
 
   const windowStart = nowMs - IP_WINDOW_MS;
-  const existing = ipRequests.get(ip) ?? [];
+  const existing = bucket.ipRequests.get(ip) ?? [];
   const recent = existing.filter((ts) => ts > windowStart);
 
   if (recent.length >= IP_MAX_REQUESTS) {
@@ -83,29 +112,46 @@ export function checkIntakeRateLimit(
       1,
       Math.ceil((oldestInWindow + IP_WINDOW_MS - nowMs) / 1000)
     );
-    ipRequests.set(ip, recent);
+    bucket.ipRequests.set(ip, recent);
     return {
       allowed: false,
       reason: "ip_limit",
       retryAfterSeconds,
       remainingIp: 0,
-      remainingDaily: Math.max(0, dailyCap - dailyCallCount),
+      remainingDaily: Math.max(0, dailyCap - bucket.dailyCallCount),
     };
   }
 
   recent.push(nowMs);
-  ipRequests.set(ip, recent);
-  dailyCallCount += 1;
+  bucket.ipRequests.set(ip, recent);
+  bucket.dailyCallCount += 1;
 
   return {
     allowed: true,
     remainingIp: Math.max(0, IP_MAX_REQUESTS - recent.length),
-    remainingDaily: Math.max(0, dailyCap - dailyCallCount),
+    remainingDaily: Math.max(0, dailyCap - bucket.dailyCallCount),
   };
 }
 
+export function checkIntakeRateLimit(
+  ip: string,
+  nowMs: number = Date.now()
+): RateLimitResult {
+  return checkBucketRateLimit(intakeBucket, ip, getIntakeDailyCap(), nowMs);
+}
+
+export function checkReportRateLimit(
+  ip: string,
+  nowMs: number = Date.now()
+): RateLimitResult {
+  return checkBucketRateLimit(reportBucket, ip, 500, nowMs);
+}
+
 export function resetIntakeRateLimiter(): void {
-  ipRequests.clear();
-  currentUtcDate = "";
-  dailyCallCount = 0;
+  intakeBucket.ipRequests.clear();
+  intakeBucket.currentUtcDate = "";
+  intakeBucket.dailyCallCount = 0;
+  reportBucket.ipRequests.clear();
+  reportBucket.currentUtcDate = "";
+  reportBucket.dailyCallCount = 0;
 }

@@ -1,33 +1,52 @@
 # BurnAudit Retrospective
 
-## What Worked Well
+## Q1: What was the hardest bug you hit and how did you find it?
 
-1. **Deterministic engine isolated from AI:** Keeping `src/lib/costEngine.ts` 100% pure TypeScript made every cost calculation reproducible, fast (`<1ms`), and verifiable by unit tests (`24/24` passing). Plain-English Gemini parsing (`POST /api/intake`) acts solely as a draft form-filler with explicit `inferredFields` badges.
-2. **Strict server-side recomputation & RLS:** `POST /api/reports` ignores client totals, recomputes via `analyzeWorkload()`, and writes through `supabaseAdmin.ts` while `audit_reports` and `audit_leads` have zero public `anon` policies.
-3. **Resend failure isolation:** Treating email delivery as non-blocking (`emailStatus: 'failed'` on `403` sandbox rejections) preserved HTTP `201` shareable `/r/[slug]` creation.
-4. **Customer discovery impact:** Even 3 short WhatsApp interviews exposed real confusion around `-20%` pricing (`coupon?` / `autopay`), skepticism toward synthetic social proof, and fear of silent quality drops—directly shaping the copy in `BurnAuditApp.tsx`, `/r/[slug]/page.tsx`, and outbound emails.
+The hardest production bug was `/r/[slug]/opengraph-image` returning HTTP `500` on Vercel immediately after deploying Step 4, while the root `/opengraph-image` returned HTTP `200` and local `npm run build` passed cleanly.
 
----
+**Suspected:** Initially I suspected missing Supabase environment variables or Next.js 16 dynamic `params` handling, because the root OG card had no database call or route parameter. Next, I noticed Satori (`next/og`) enforces strict Flexbox invariants and wondered whether `formatMoney()` or `await params` was throwing at request time.
 
-## What Broke in Production & How It Was Fixed
+**Tried:** First, I compared `src/app/r/[slug]/opengraph-image.tsx` line-by-line against `src/app/opengraph-image.tsx`. That surfaced two differences: line 185 rendered `From {formattedBaseline}/mo baseline · Currency: {currency}`—multiple JSX children inside a `<div>` without `display: "flex"`—and the `await params` / Supabase / `formatMoney` chain had no `try/catch` fallback. Shortly after, while wiring the real BurnAudit logo, I ran a local `node` buffer check and discovered a second surprise: `public/burnaudit-logo.png` (`616,770` bytes) actually had a `RIFF...WEBPVP8X` header (`1024x1024` WebP renamed `.png`), which caused Satori to output a blank `318`-byte frame.
 
-1. **`service_role` missing explicit Postgres grants (`1d08fd9`):** When Supabase auto table API grants are disabled, creating tables with RLS does not automatically grant `select`/`insert` to `service_role`. Adding `grant usage on schema public` and `grant select, insert` on `audit_reports` and `audit_leads` to `service_role` resolved the live HTTP `500`.
-2. **Dynamic `/r/[slug]/opengraph-image` HTTP `500` (`f22bd7c`):** Satori (`next/og`) throws if a `<div>` has multiple JSX text/element children without `display: "flex"`, and unguarded `await params`/DB calls had no fallback. Enforcing `display: "flex"` on every `<div>`, single-string expressions, and `try/catch` fallbacks fixed the crash.
-3. **WebP logo disguised as `.png` in `next/og` (`085796e`):** `public/burnaudit-logo.png` (`616,770` bytes) was actually a `1024x1024` WebP file (`RIFF...WEBPVP8X`), which Satori silently dropped when passed as `data:image/png;base64,...`. Transcoding a `128x128` real PNG (`public/burnaudit-logo-og.png`, `6,167` bytes) with `src/lib/ogLogo.ts` + `outputFileTracingIncludes` fixed both OG cards cleanly.
-4. **Stale browser cache on Vercel domain:** After promoting Step 4, a cached browser session briefly showed the earlier disabled export button while the preview URL showed the live modal; resolved by hard refresh.
-5. **Currency leakage on INR exports (`085796e`):** Side-by-side `$` amounts in `usdSuffix`, `promoAlert`, and `/r/[slug]` undermined INR exports, and `next/og` Latin fonts lacked the `₹` glyph. Removed `$` side-by-side figures in non-USD mode (`formatPromoAlertForCurrency` + muted USD billing footnote) and used `INR ` prefix with `en-IN` lakh/crore grouping in dynamic OG cards.
+**Worked:** Adding `display: "flex"` on every `<div>`, converting multi-node interpolations into single template strings (`baselineLabel`), wrapping `await params` and Supabase reads in `try/catch` (`f22bd7c`), and transcoding a true `128x128` PNG (`public/burnaudit-logo-og.png`, `6,167` bytes) loaded via `src/lib/ogLogo.ts` (`085796e`) resolved the HTTP `500` and rendered crisp `1200x630` PNGs.
 
 ---
 
-## Deliberately Deferred Feature: Per-Model Water-Usage Estimator
+## Q2: What decision did you reverse during the week, and what changed your mind?
 
-During planning, we evaluated adding a **per-model water-usage estimator** alongside dollar cost. After auditing primary vendor disclosures published through Dec 2026, we deliberately **deferred and excluded** this feature to avoid fabricating cross-provider comparisons:
+I reversed two closely tied product decisions on Dec 18–19: keeping a vertical spend-waterfall chart paired with USD side-by-side labels, and initially planning to include a per-model water-usage estimator.
 
-| Provider | Public Disclosure Reviewed | Scope & Measurement Boundary |
-| --- | --- | --- |
-| **OpenAI** | Dec 9, 2026 report | **ChatGPT / Codex consumer products only — API explicitly excluded:** `0.002 mL` median / `0.97 mL` mean direct data-center water, plus `0.91 mL` median / `11 mL` mean US power-plant indirect water |
-| **Google (Gemini)** | Aug 2025 disclosure | `0.26 mL` median per prompt (**on-site cooling water only**, excluding upstream power-plant water) |
-| **Mistral AI** | July 2025 LCA | `45 mL` per 400-token response (**full life-cycle assessment**, incompatible boundary with direct cooling-only numbers) |
-| **Anthropic, Meta, xAI, DeepSeek** | None comparable | Lacked comparable per-query water disclosures across their API model lineups |
+In the first UI pass (`6556109`), I shipped a Recharts vertical bar chart comparing baseline spend against each post-lever stage, plus `(≈ $X USD)` suffixes beside INR/EUR/GBP figures in emails and shared reports. When I tested a `$10,000+` flagship preset that dropped 95% via model right-sizing, every downstream step shrank to an unreadable 1px sliver. Meanwhile, exporting a report in INR still showed `$` amounts next to every headline figure, breaking regional trust. That changed my mind: I replaced the vertical waterfall with a horizontal `% of total saved` bar breakdown (`minPointSize={6}`), stripped side-by-side `$` labels from INR/EUR/GBP emails and `/r/[slug]` (`085796e`), and added `formatPromoAlertForCurrency`.
 
-**Why deferring preserved BurnAudit's integrity:** Comparing `0.002 mL` (OpenAI ChatGPT direct median), `0.26 mL` (Google on-site cooling median), and `45 mL` (Mistral full LCA) in one table—and extrapolating ChatGPT consumer averages onto API models or inventing numbers for Anthropic/DeepSeek/Groq—would produce misleading, unscientific math. BurnAudit keeps 100% of its outputs grounded in verifiable API token rates until providers publish standardized, API-scoped energy and water telemetry.
+For the water estimator, I audited primary disclosures after OpenAI's Dec 9, 2026 sustainability post and found incompatible boundaries: OpenAI covered ChatGPT/Codex only (`0.002 mL` median direct water, excluding APIs), Google reported `0.26 mL` on-site cooling only, Mistral reported `45 mL` full LCA, and Anthropic, DeepSeek, and Groq lacked comparable per-query API numbers. Reversing course and deferring water metrics kept BurnAudit 100% honest rather than fabricating cross-provider math.
+
+---
+
+## Q3: How did the intake prompt evolve? Show one real input that broke an early version and how it was fixed.
+
+Early plain-English intake relied on generic JSON instructions without enumerating exact catalog IDs or normalizing Gemini's structural variations. When testing a real multi-line support description—*"We run 220k support RAG queries/month on gpt-6.3-astra (~2,200 in, ~400 out) and 300k ticket classification calls/month on claude-sonnet-5-5 (~900 in, ~120 out), good enough quality, 60% of classification batchable"*—two edge cases surfaced immediately:
+
+1. **Unwrapped array or mismatched provider/model pairs:** Structured JSON mode occasionally returned a top-level array `[{ ... }]` instead of `{ "lines": [...] }`, or paired a slightly altered model string/provider casing, causing `WorkloadSchema.safeParse` to reject valid workloads with HTTP `422`.
+2. **Silent assumptions:** Without explicit `inferredFields` instructions, the model invented default shares like `0.5` for `repeatedPrefixShare` without telling the user which fields were guessed.
+
+**How it was fixed (`src/app/api/intake/route.ts`):** First, `buildGeminiPrompt` dynamically injects every allowed `(provider, modelId)` pair straight from `MODELS` alongside exact `TASK_TYPES` and `QUALITY_REQUIREMENTS` enums, and explicitly requires every omitted/estimated field name in `inferredFields`. Second, the route strips optional markdown fences, normalizes raw arrays (`Array.isArray(extractedJson) ? { lines: extractedJson } : extractedJson`), validates strictly with `WorkloadSchema`, and cross-checks `MODELS_BY_ID.get(line.modelId)` to enforce canonical `provider` alignment—rejecting only truly uncataloged models and badging every guessed field in amber in `BurnAuditApp.tsx`.
+
+---
+
+## Q4: How did you use AI coding tools, what did you not trust them with, and when were they wrong?
+
+I used Antigravity (paired with Gemini models) as an engineering pair programmer for scaffolding Next.js routes, generating initial Tailwind layouts, writing repetitive Vitest test boilerplate, drafting documentation tables, and diagnosing build errors.
+
+**What I did not trust them with:** I never trusted AI tools to recall LLM API pricing, context-window thresholds, FX conversion rates, or cost-engine arithmetic from memory, and I prohibited any LLM call inside `src/lib/costEngine.ts`. Every price in `src/lib/pricing.ts` was verified against official provider pricing pages (`PRICING_SOURCES.md`, checked `2026-12-18`), and every lever was verified with deterministic unit tests (`25/25` passing), including explicit proofs that Groq non-stacking cache+batch and `qwen/qwen3.8-27b` (`$0/$0`) never double-count.
+
+**Concrete example where AI was wrong and I caught it:** During Step 4 implementation, the generated code added `export const runtime = "nodejs"` to `src/app/api/reports/route.ts` and `src/app/r/[slug]/opengraph-image.tsx`, and `export const dynamic = "force-dynamic"` to `src/app/r/[slug]/page.tsx`. When I ran `npm run build`, Next.js `16.5.3` Turbopack failed with three errors because `cacheComponents: true` in `next.config.ts` forbids route-segment `runtime` and `dynamic` exports. Checking `node_modules/next/dist/docs/app/guides/migrating-to-cache-components.md` resolved it by removing those exports and wrapping `/r/[slug]` data fetching in `<Suspense>`. Similarly, inspecting magic bytes caught that `public/burnaudit-logo.png` was WebP rather than PNG.
+
+---
+
+## Q5: Self-rating from 1 to 10 across five dimensions, with one sentence of reasoning each.
+
+- **Discipline (8/10):** After missing the Dec 15–17 start window due to a hackathon overlap, I documented the missed days honestly (`Hours worked: 0`), kept strict scope boundaries, and verified every edit with `lint`, `typecheck`, `test`, and `build`.
+- **Code quality (9/10):** Pure deterministic math in `src/lib/costEngine.ts`, strict Zod schemas at every API boundary, zero client-trusted totals, and RLS with `service_role`-only Postgres access left the codebase clean and modular.
+- **Design sense (8/10):** Pivoting away from heavy wireframe borders and broken vertical bar slivers to a restrained `#0B0C0E`/`#121417` dark graphite layout with horizontal bars and full-width model cards made the tool legible on both desktop and mobile.
+- **Problem-solving (9/10):** Tracing live failures—from missing Supabase `service_role` grants and `cacheComponents` build errors to the WebP-in-`.png` Satori OG crash—yielded durable, verified production fixes.
+- **Product thinking (7/10):** Three real WhatsApp discovery chats sharply improved our `-20%` capacity copy and `< $50/mo` honesty, though failing to reach paid `> $1,000/mo` API buyers before submission remains an open validation gap.

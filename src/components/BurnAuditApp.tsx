@@ -245,6 +245,103 @@ function formatCompactCount(count: number): string {
   return count.toLocaleString("en-US");
 }
 
+const WORKLOAD_STORAGE_KEY = "burnaudit.workload.v1";
+const WORKLOAD_CHANGE_EVENT = "burnaudit-workload-change";
+
+interface PersistedWorkloadState {
+  rows: EditableWorkloadRow[];
+  activeTab: "manual" | "intake";
+  activePresetId: string | null;
+  description: string;
+}
+
+const DEFAULT_PERSISTED_STATE: PersistedWorkloadState = {
+  rows: PRESETS[0].lines.map((line, idx) => ({
+    ...line,
+    inferredFields: [...line.inferredFields],
+    id: `default-${idx}`,
+  })),
+  activeTab: "manual",
+  activePresetId: PRESETS[0].id,
+  description: "",
+};
+
+let cachedWorkloadRaw: string | null = null;
+let cachedWorkloadState: PersistedWorkloadState = DEFAULT_PERSISTED_STATE;
+
+function subscribeWorkload(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === WORKLOAD_STORAGE_KEY) {
+      onStoreChange();
+    }
+  };
+  window.addEventListener("storage", handleStorage);
+  window.addEventListener(WORKLOAD_CHANGE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", handleStorage);
+    window.removeEventListener(WORKLOAD_CHANGE_EVENT, onStoreChange);
+  };
+}
+
+function getClientWorkloadSnapshot(): PersistedWorkloadState {
+  try {
+    const raw = window.localStorage.getItem(WORKLOAD_STORAGE_KEY);
+    if (!raw) {
+      return DEFAULT_PERSISTED_STATE;
+    }
+    if (raw === cachedWorkloadRaw) {
+      return cachedWorkloadState;
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkloadState>;
+    const rawLines = Array.isArray(parsed.rows)
+      ? parsed.rows.map((r) => {
+          const { id, ...rest } = r as EditableWorkloadRow;
+          void id;
+          return rest;
+        })
+      : [];
+    const validated = WorkloadSchema.safeParse({ lines: rawLines });
+    if (!validated.success) {
+      return DEFAULT_PERSISTED_STATE;
+    }
+    const nextState: PersistedWorkloadState = {
+      rows: validated.data.lines.map((line, idx) => ({
+        ...line,
+        inferredFields: [...line.inferredFields],
+        id:
+          typeof parsed.rows?.[idx]?.id === "string"
+            ? parsed.rows[idx].id
+            : `saved-${idx}`,
+      })),
+      activeTab: parsed.activeTab === "intake" ? "intake" : "manual",
+      activePresetId:
+        typeof parsed.activePresetId === "string" ? parsed.activePresetId : null,
+      description:
+        typeof parsed.description === "string" ? parsed.description : "",
+    };
+    cachedWorkloadRaw = raw;
+    cachedWorkloadState = nextState;
+    return nextState;
+  } catch {
+    return DEFAULT_PERSISTED_STATE;
+  }
+}
+
+function writeWorkloadState(next: PersistedWorkloadState): void {
+  try {
+    const serialized = JSON.stringify(next);
+    cachedWorkloadRaw = serialized;
+    cachedWorkloadState = next;
+    window.localStorage.setItem(WORKLOAD_STORAGE_KEY, serialized);
+    window.dispatchEvent(new Event(WORKLOAD_CHANGE_EVENT));
+  } catch {
+    // Ignore storage quota / privacy mode failures
+  }
+}
+
 const CURRENCY_CHANGE_EVENT = "burnaudit-currency-change";
 
 function subscribeCurrency(onStoreChange: () => void): () => void {
@@ -298,20 +395,19 @@ export default function BurnAuditApp() {
     getClientCurrencySnapshot,
     (): CurrencyCode => "USD"
   );
-
-  const initialRows = useMemo(() => toEditableRows(PRESETS[0].lines), []);
-  const [rows, setRows] = useState<EditableWorkloadRow[]>(initialRows);
-  const [expandedRowIds, setExpandedRowIds] = useState<Set<string>>(
-    () => new Set(initialRows[0] ? [initialRows[0].id] : [])
+  const persisted = useSyncExternalStore(
+    subscribeWorkload,
+    getClientWorkloadSnapshot,
+    (): PersistedWorkloadState => DEFAULT_PERSISTED_STATE
   );
-  const [activeTab, setActiveTab] = useState<"manual" | "intake">("manual");
-  const [activePresetId, setActivePresetId] = useState<string | null>(
-    PRESETS[0].id
+
+  const { rows, activeTab, activePresetId, description } = persisted;
+  const [expandedIndices, setExpandedIndices] = useState<Set<number>>(
+    () => new Set([0])
   );
   const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
 
   // Plain-English Intake state
-  const [description, setDescription] = useState("");
   const [intakeLoading, setIntakeLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<{
     status?: number;
@@ -320,8 +416,15 @@ export default function BurnAuditApp() {
 
   // Export / Share modal state
   const [shareOpen, setShareOpen] = useState(false);
+  const [shareModalMode, setShareModalMode] = useState<
+    "share" | "price_drop" | "meterline"
+  >("share");
   const [shareEmail, setShareEmail] = useState("");
+  const [shareCompanyName, setShareCompanyName] = useState("");
+  const [shareRole, setShareRole] = useState("");
+  const [shareSpendBand, setShareSpendBand] = useState("");
   const [wantsMeterlineFollowup, setWantsMeterlineFollowup] = useState(false);
+  const [wantsPriceDropAlert, setWantsPriceDropAlert] = useState(false);
   const [shareLoading, setShareLoading] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [shareResult, setShareResult] = useState<{
@@ -331,6 +434,14 @@ export default function BurnAuditApp() {
     emailNote: string;
   } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  function setActiveTab(nextTab: "manual" | "intake") {
+    writeWorkloadState({ ...persisted, activeTab: nextTab });
+  }
+
+  function setDescription(nextDescription: string) {
+    writeWorkloadState({ ...persisted, description: nextDescription });
+  }
 
   const validationResult = useMemo(() => {
     const cleanLines = rows.map((row) => {
@@ -367,20 +478,23 @@ export default function BurnAuditApp() {
 
   function applyPreset(preset: PresetDefinition) {
     const nextRows = toEditableRows(preset.lines);
-    setRows(nextRows);
-    setExpandedRowIds(new Set(nextRows[0] ? [nextRows[0].id] : []));
-    setActivePresetId(preset.id);
+    writeWorkloadState({
+      ...persisted,
+      rows: nextRows,
+      activePresetId: preset.id,
+      activeTab: "manual",
+    });
+    setExpandedIndices(new Set([0]));
     setIntakeNotice(null);
-    setActiveTab("manual");
   }
 
-  function toggleRowExpanded(rowId: string) {
-    setExpandedRowIds((prev) => {
+  function toggleRowExpanded(rowIndex: number) {
+    setExpandedIndices((prev) => {
       const next = new Set(prev);
-      if (next.has(rowId)) {
-        next.delete(rowId);
+      if (next.has(rowIndex)) {
+        next.delete(rowIndex);
       } else {
-        next.add(rowId);
+        next.add(rowIndex);
       }
       return next;
     });
@@ -391,68 +505,77 @@ export default function BurnAuditApp() {
     field: keyof WorkloadLine,
     value: string | number
   ) {
-    setActivePresetId(null);
-    setRows((prev) =>
-      prev.map((row) => {
-        if (row.id !== rowId) {
-          return row;
-        }
-        const nextInferred = row.inferredFields.filter((f) => f !== field);
+    const nextRows = rows.map((row) => {
+      if (row.id !== rowId) {
+        return row;
+      }
+      const nextInferred = row.inferredFields.filter((f) => f !== field);
 
-        if (field === "provider") {
-          const provider = value as ProviderId;
-          const providerModels = MODELS.filter((m) => m.provider === provider);
-          const nextModelId = providerModels[0]?.modelId ?? row.modelId;
-          return {
-            ...row,
-            provider,
-            modelId: nextModelId,
-            inferredFields: nextInferred.filter((f) => f !== "modelId"),
-          };
-        }
-
+      if (field === "provider") {
+        const provider = value as ProviderId;
+        const providerModels = MODELS.filter((m) => m.provider === provider);
+        const nextModelId = providerModels[0]?.modelId ?? row.modelId;
         return {
           ...row,
-          [field]: value,
-          inferredFields: nextInferred,
+          provider,
+          modelId: nextModelId,
+          inferredFields: nextInferred.filter((f) => f !== "modelId"),
         };
-      })
-    );
+      }
+
+      return {
+        ...row,
+        [field]: value,
+        inferredFields: nextInferred,
+      };
+    });
+
+    writeWorkloadState({
+      ...persisted,
+      rows: nextRows,
+      activePresetId: null,
+    });
   }
 
   function addRow() {
-    setActivePresetId(null);
     const created = createDefaultRow();
-    setRows((prev) => [...prev, created]);
-    setExpandedRowIds((prev) => new Set(prev).add(created.id));
+    const nextRows = [...rows, created];
+    writeWorkloadState({
+      ...persisted,
+      rows: nextRows,
+      activePresetId: null,
+    });
+    setExpandedIndices((prev) => new Set(prev).add(nextRows.length - 1));
   }
 
   function duplicateRow(row: EditableWorkloadRow) {
-    setActivePresetId(null);
     const copy: EditableWorkloadRow = {
       ...row,
       inferredFields: [...row.inferredFields],
       id: nextRowId(),
     };
-    setRows((prev) => {
-      const idx = prev.findIndex((r) => r.id === row.id);
-      const next = [...prev];
-      next.splice(idx + 1, 0, copy);
-      return next;
+    const idx = rows.findIndex((r) => r.id === row.id);
+    const nextRows = [...rows];
+    nextRows.splice(idx + 1, 0, copy);
+    writeWorkloadState({
+      ...persisted,
+      rows: nextRows,
+      activePresetId: null,
     });
-    setExpandedRowIds((prev) => new Set(prev).add(copy.id));
+    setExpandedIndices((prev) => new Set(prev).add(idx + 1));
   }
 
   function removeRow(rowId: string) {
-    setActivePresetId(null);
-    setRows((prev) =>
-      prev.length > 1 ? prev.filter((r) => r.id !== rowId) : prev
-    );
-    setExpandedRowIds((prev) => {
-      const next = new Set(prev);
-      next.delete(rowId);
-      return next;
+    if (rows.length <= 1) {
+      return;
+    }
+    const nextRows = rows.filter((r) => r.id !== rowId);
+    writeWorkloadState({
+      ...persisted,
+      rows: nextRows,
+      activePresetId: null,
     });
+    setExpandedIndices(new Set([0]));
   }
 
   async function handleIntakeSubmit(event: React.FormEvent) {
@@ -495,9 +618,13 @@ export default function BurnAuditApp() {
         (acc, line) => acc + line.inferredFields.length,
         0
       );
-      setRows(parsedRows);
-      setExpandedRowIds(new Set(parsedRows[0] ? [parsedRows[0].id] : []));
-      setActivePresetId(null);
+      writeWorkloadState({
+        ...persisted,
+        rows: parsedRows,
+        activePresetId: null,
+        activeTab: "manual",
+      });
+      setExpandedIndices(new Set([0]));
       setIntakeNotice(
         `Parsed ${data.lines.length} workload line${
           data.lines.length > 1 ? "s" : ""
@@ -509,7 +636,6 @@ export default function BurnAuditApp() {
             : ""
         }`
       );
-      setActiveTab("manual");
     } catch {
       setIntakeError({
         message:
@@ -520,10 +646,13 @@ export default function BurnAuditApp() {
     }
   }
 
-  function openShareModal() {
+  function openShareModal(mode: "share" | "price_drop" | "meterline" = "share") {
     setShareError(null);
     setShareResult(null);
     setCopiedLink(false);
+    setShareModalMode(mode);
+    setWantsMeterlineFollowup(mode === "meterline");
+    setWantsPriceDropAlert(mode === "price_drop");
     setShareOpen(true);
   }
 
@@ -534,11 +663,18 @@ export default function BurnAuditApp() {
       return;
     }
 
+    const trimmedEmail = shareEmail.trim();
+    if ((wantsMeterlineFollowup || wantsPriceDropAlert) && !trimmedEmail) {
+      setShareError(
+        "Enter an email address to receive price-drop alerts or Meterline follow-up."
+      );
+      return;
+    }
+
     setShareLoading(true);
     setShareError(null);
     setCopiedLink(false);
 
-    const trimmedEmail = shareEmail.trim();
     try {
       const response = await fetch("/api/reports", {
         method: "POST",
@@ -547,8 +683,12 @@ export default function BurnAuditApp() {
           lines: validationResult.data.lines,
           currency,
           email: trimmedEmail || undefined,
+          companyName: shareCompanyName.trim() || undefined,
+          role: shareRole.trim() || undefined,
+          monthlySpendBand: shareSpendBand || undefined,
           sendEmail: Boolean(trimmedEmail),
           wantsMeterlineFollowup,
+          wantsPriceDropAlert,
         }),
       });
 
@@ -742,7 +882,7 @@ export default function BurnAuditApp() {
                 {/* Flat Divider-Separated Workload Rows */}
                 <div className="divide-y divide-white/[0.07]">
                   {rows.map((row, index) => {
-                    const isExpanded = expandedRowIds.has(row.id);
+                    const isExpanded = expandedIndices.has(index);
                     const providerModels = MODELS.filter(
                       (m) => m.provider === row.provider
                     );
@@ -760,7 +900,7 @@ export default function BurnAuditApp() {
                           <button
                             type="button"
                             aria-expanded={isExpanded}
-                            onClick={() => toggleRowExpanded(row.id)}
+                            onClick={() => toggleRowExpanded(index)}
                             className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                           >
                             {isExpanded ? (
@@ -1300,48 +1440,72 @@ export default function BurnAuditApp() {
 
                 {/* Conditional Honest / High-Savings Notices */}
                 {analysis.isAlreadyEfficient && (
-                  <div className="flex items-start gap-2.5 rounded-md border border-white/[0.08] bg-[#181B20] p-3 text-xs text-zinc-300">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                    <div>
-                      <div className="font-medium text-zinc-100">
-                        Already well-optimized (&lt;{" "}
-                        {formatMoney(ALREADY_EFFICIENT_THRESHOLD_USD, currency)}
-                        /mo list savings
-                        {currency !== "USD" &&
-                          ` · ≈ $${ALREADY_EFFICIENT_THRESHOLD_USD} USD`}
-                        )
+                  <div className="space-y-2.5 rounded-md border border-white/[0.08] bg-[#181B20] p-3 text-xs text-zinc-300">
+                    <div className="flex items-start gap-2.5">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                      <div>
+                        <div className="font-medium text-zinc-100">
+                          Already well-optimized (&lt;{" "}
+                          {formatMoney(
+                            ALREADY_EFFICIENT_THRESHOLD_USD,
+                            currency
+                          )}
+                          /mo list savings
+                          {currency !== "USD" &&
+                            ` · ≈ $${ALREADY_EFFICIENT_THRESHOLD_USD} USD`}
+                          )
+                        </div>
+                        <p className="mt-0.5 text-zinc-400">
+                          Only{" "}
+                          <span className="font-mono tabular-nums text-zinc-200">
+                            {formatMoney(
+                              analysis.nonMeterlineSavings,
+                              currency
+                            )}
+                          </span>
+                          /mo in non-Meterline savings found. No extra savings
+                          invented.
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-zinc-400">
-                        Only{" "}
-                        <span className="font-mono tabular-nums text-zinc-200">
-                          {formatMoney(analysis.nonMeterlineSavings, currency)}
-                        </span>
-                        /mo in non-Meterline savings found.
-                      </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => openShareModal("price_drop")}
+                      className="w-full rounded border border-white/[0.12] bg-[#121417] px-3 py-1.5 text-xs font-medium text-emerald-400 transition-colors hover:border-emerald-400/40 hover:bg-white/[0.04]"
+                    >
+                      Tell me when prices drop for my stack
+                    </button>
                   </div>
                 )}
 
                 {analysis.showMeterlineCta && (
-                  <div className="rounded-md border border-white/[0.08] bg-[#181B20] p-3 text-xs text-zinc-300">
-                    <div className="font-medium text-zinc-100">
-                      High-impact audit (&gt;{" "}
-                      {formatMoney(METERLINE_CTA_THRESHOLD_USD, currency)}/mo
-                      {currency !== "USD" &&
-                        ` · ≈ $${METERLINE_CTA_THRESHOLD_USD.toLocaleString()} USD`}
-                      )
+                  <div className="space-y-2.5 rounded-md border border-emerald-400/30 bg-[#181B20] p-3 text-xs text-zinc-300">
+                    <div>
+                      <div className="font-medium text-zinc-100">
+                        High-impact audit (&gt;{" "}
+                        {formatMoney(METERLINE_CTA_THRESHOLD_USD, currency)}/mo
+                        {currency !== "USD" &&
+                          ` · ≈ $${METERLINE_CTA_THRESHOLD_USD.toLocaleString()} USD`}
+                        )
+                      </div>
+                      <p className="mt-0.5 text-zinc-400">
+                        Your workload qualifies for Meterline committed-capacity
+                        pricing (-20% assumed, not a promo coupon, no autopay).
+                      </p>
                     </div>
-                    <p className="mt-0.5 text-zinc-400">
-                      Save a shareable snapshot or optionally request Meterline
-                      committed-capacity pricing (not a promo coupon, no
-                      autopay).
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openShareModal("meterline")}
+                      className="w-full rounded-md bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-300"
+                    >
+                      Request Meterline capacity pricing
+                    </button>
                   </div>
                 )}
 
                 <button
                   type="button"
-                  onClick={openShareModal}
+                  onClick={() => openShareModal("share")}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-white/[0.12] bg-[#181B20] px-3.5 py-2 text-xs font-medium text-zinc-100 transition-colors hover:border-white/[0.25] hover:bg-white/[0.06]"
                 >
                   <Share2 className="h-3.5 w-3.5 text-emerald-400" />
@@ -1797,10 +1961,15 @@ export default function BurnAuditApp() {
                   id="share-modal-title"
                   className="text-sm font-semibold text-white"
                 >
-                  Export &amp; share audit report
+                  {shareModalMode === "price_drop"
+                    ? "Price-drop alerts for your stack"
+                    : shareModalMode === "meterline"
+                      ? "Request Meterline capacity pricing"
+                      : "Export & share audit report"}
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
-                  Recomputes figures server-side and generates a read-only link.
+                  Recomputes figures server-side; email and company details stay
+                  private off the public link.
                 </p>
               </div>
               <button
@@ -1845,15 +2014,65 @@ export default function BurnAuditApp() {
 
                 <label className="block space-y-1.5">
                   <span className="text-xs font-medium text-zinc-300">
-                    Email me this report link — optional
+                    {wantsMeterlineFollowup || wantsPriceDropAlert
+                      ? "Email address"
+                      : "Email me this report link — optional"}
                   </span>
                   <input
                     type="email"
+                    required={wantsMeterlineFollowup || wantsPriceDropAlert}
                     value={shareEmail}
                     onChange={(e) => setShareEmail(e.target.value)}
                     placeholder="you@company.com"
                     className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
                   />
+                </label>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-zinc-300">
+                      Company name (optional)
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={shareCompanyName}
+                      onChange={(e) => setShareCompanyName(e.target.value)}
+                      placeholder="Acme AI"
+                      className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-zinc-300">
+                      Role (optional)
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={shareRole}
+                      onChange={(e) => setShareRole(e.target.value)}
+                      placeholder="CTO, Eng Lead, Founder"
+                      className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-zinc-300">
+                    Monthly LLM spend band (optional)
+                  </span>
+                  <select
+                    value={shareSpendBand}
+                    onChange={(e) => setShareSpendBand(e.target.value)}
+                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 focus:border-white/30 focus:outline-none"
+                  >
+                    <option value="">Prefer not to say</option>
+                    <option value="< $500/mo">&lt; $500/mo</option>
+                    <option value="$500-$2,000/mo">$500–$2,000/mo</option>
+                    <option value="$2,000-$10,000/mo">$2,000–$10,000/mo</option>
+                    <option value="$10,000+/mo">$10,000+/mo</option>
+                  </select>
                 </label>
 
                 <label className="flex items-start gap-2.5 text-xs text-zinc-300">
@@ -1868,6 +2087,18 @@ export default function BurnAuditApp() {
                   <span>
                     Ask Meterline about committed-capacity pricing (optional —
                     no autopay)
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={wantsPriceDropAlert}
+                    onChange={(e) => setWantsPriceDropAlert(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0C0E] accent-emerald-400"
+                  />
+                  <span>
+                    Tell me when prices drop for my stack (optional)
                   </span>
                 </label>
 

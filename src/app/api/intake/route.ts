@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { MODELS, MODELS_BY_ID } from "@/lib/pricing";
-import { checkIntakeRateLimit, getClientIp } from "@/lib/rateLimit";
+import {
+  INTAKE_MAX_OUTPUT_TOKENS,
+  checkIntakeRateLimit,
+  getClientIp,
+} from "@/lib/rateLimit";
 import {
   QUALITY_REQUIREMENTS,
   TASK_TYPES,
@@ -132,6 +136,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         generationConfig: {
           responseMimeType: "application/json",
           temperature: 0.1,
+          maxOutputTokens: INTAKE_MAX_OUTPUT_TOKENS,
         },
       }),
     });

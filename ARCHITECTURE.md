@@ -5,10 +5,10 @@
 ```mermaid
 flowchart LR
     subgraph Client["Client Layer (Browser)"]
-        UI["BurnAuditApp.tsx<br/>Manual Builder · Presets<br/>USD / INR / EUR / GBP Switcher"]
+        UI["BurnAuditApp.tsx<br/>Manual Builder · Presets<br/>localStorage · USD/INR/EUR/GBP"]
         INTAKE_UI["Plain-English Intake Tab<br/>Estimated-Field Review Flags"]
-        MODAL["Export / Share Modal<br/>Optional Email + Follow-up Opt-in"]
-        SHARED_VIEW["/r/[slug]/page.tsx<br/>Server Component (PPR)<br/>Read-only Report + not-found.tsx"]
+        MODAL["Export / Share Modal<br/>Email · Company/Role/Spend · Alerts"]
+        SHARED_VIEW["/r/[slug]/page.tsx<br/>Server Component (PPR)<br/>Read-only Report + Twitter/OG"]
         ASSETS["Brand Assets<br/>public/burnaudit-logo.png<br/>public/burnaudit-logo-og.png<br/>src/app/icon.png"]
     end
 
@@ -22,7 +22,7 @@ flowchart LR
 
     subgraph Core["Deterministic Engine & Shared Libs (src/lib)"]
         SCHEMA["schema.ts<br/>Zod Validation & Types"]
-        RL["rateLimit.ts<br/>Rate Limiter (HTTP 429)"]
+        RL["rateLimit.ts<br/>Per-IP + $5/day Cap (HTTP 429)"]
         PRICING["pricing.ts<br/>23 Models · 6 Providers<br/>(Verified 2026-12-18)"]
         ENGINE["costEngine.ts<br/>Right-sizing -> Caching -><br/>Batch -> 60/40 Routing -><br/>Meterline -20% Assumed"]
         FX["currency.ts<br/>FX & Formatting<br/>(INR Lakhs / Crores)"]
@@ -34,7 +34,7 @@ flowchart LR
         GEMINI["Google Gemini API<br/>(GEMINI_API_KEY)<br/>gemini-3.5-flash-lite default"]
         subgraph SUPA["Supabase Postgres · supabase/schema.sql (RLS + service_role grants)"]
             T_REPORTS[("audit_reports<br/>slug · email · currency<br/>workload_json · result_json")]
-            T_LEADS[("audit_leads<br/>email · report_slug FK<br/>wants_meterline_followup")]
+            T_LEADS[("audit_leads<br/>email · company · role · spend<br/>follow-up & price-drop flags")]
         end
         RESEND["Resend Email API<br/>(RESEND_API_KEY)<br/>HTML Summary + Report Link"]
     end
@@ -54,7 +54,7 @@ flowchart LR
     GEMINI -->|"Draft lines"| SCHEMA
     SCHEMA -->|"Validated WorkloadLine[]"| INTAKE_UI
 
-    MODAL -->|"Lines + currency + opt email"| API_REPORTS
+    MODAL -->|"Lines + currency + lead info"| API_REPORTS
     API_REPORTS --> RL
     API_REPORTS --> SCHEMA
     API_REPORTS -->|"Server recompute"| ENGINE
@@ -92,14 +92,14 @@ sequenceDiagram
 
     U->>App: Describe workload (plain English)
     App->>In: Submit text
-    In->>In: rateLimit check (429 on abuse)
-    In->>GM: Parse into structured lines
-    GM-->>In: JSON draft + estimated flags
+    In->>In: rateLimit check (429 on abuse / $5 cap)
+    In->>GM: Parse into structured lines (maxOutputTokens 1024)
+    GM-->>In: JSON draft + inferredFields
     In-->>App: Validated WorkloadLine[] (Zod)
 
-    U->>App: Click Export / Share (currency + opt email)
-    App->>Rp: POST lines, currency, email, sendEmail
-    Rp->>Rp: Zod validate + rateLimit check
+    U->>App: Export / Share (currency, email, company, role, spend band)
+    App->>Rp: POST lines, currency, lead metadata
+    Rp->>Rp: Zod validate + checkReportRateLimit
     Rp->>Eng: Recompute totals server-side
     Eng-->>Rp: Deterministic savings breakdown
     Rp->>DB: Insert audit_reports (+ audit_leads if email)
@@ -111,45 +111,42 @@ sequenceDiagram
     Rp-->>App: 201 { slug, url, emailStatus }
 
     U->>Pg: Open /r/[slug] or share link
-    Pg->>DB: Validate slug regex + fetch report
-    DB-->>Pg: Saved report snapshot
-    Pg-->>U: Read-only report + 1200x630 OG card
+    Pg->>DB: Validate slug regex + fetch public columns
+    DB-->>Pg: Saved report snapshot (no email/company)
+    Pg-->>U: Read-only report + OG & Twitter cards
 ```
 
-## 3. Security & Trust Boundaries
+## 3. Why We Chose This Stack
 
-- **Row-Level Security (`supabase/schema.sql`):** Both `audit_reports` and `audit_leads` enable RLS with zero public `anon` read/write policies. Explicit `grant usage on schema public` and `grant select, insert` are issued strictly to `service_role`.
-- **Server-only DB access (`src/lib/supabaseAdmin.ts`):** Reads `SUPABASE_URL || NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY || SUPABASE_SERVICE_ROLE_KEY`. Never imported into any `'use client'` module; returns `null` when unconfigured so static builds succeed cleanly.
-- **Strict Zod validation:** Both `/api/intake` (`15..2000` char descriptions + `WorkloadSchema` + `MODELS_BY_ID` catalog check) and `/api/reports` (`1..10` `WorkloadLine` items, valid `currency`, optional email) reject malformed payloads with HTTP `400` / `422`.
-- **Server-side recomputation:** `POST /api/reports` ignores any client-computed spend or savings totals and runs `analyzeWorkload()` directly on validated `lines`.
-- **Rate limiting (`src/lib/rateLimit.ts`):** Enforces `10` requests per `10` minutes per client IP plus a UTC daily global cap (`INTAKE_DAILY_CAP`, default `100`) on `/api/intake` and `/api/reports`, returning HTTP `429` with `Retry-After` headers.
-- **Slug & OG card sanitization:** `/r/[slug]/page.tsx` and `/r/[slug]/opengraph-image.tsx` enforce `REPORT_SLUG_REGEX` (`/^[a-zA-Z0-9_-]{6,24}$/`) before querying Supabase, never pass raw `params.slug` or arbitrary user strings into OG elements, and wrap `next/og` rendering in `try/catch` fallbacks.
-- **Outbound URL safety:** Share links in Resend emails use `process.env.NEXT_PUBLIC_APP_URL` rather than trusting arbitrary request `Host` headers.
+- **Next.js `16.5.3` (App Router + Turbopack + Partial Prerendering):** Keeps the interactive calculator, API routes, server-rendered `/r/[slug]` reports, and `next/og` image generation in one strongly typed TypeScript repo with fast builds and zero separate backend deployment.
+- **Pure TypeScript Engine (`costEngine.ts`) + Zod (`schema.ts`):** Guarantees identical deterministic math on the client (for zero-latency slider feedback) and on the server (`POST /api/reports` recomputation).
+- **Supabase Postgres with RLS + `service_role`:** Provides managed relational storage (`audit_reports` + `audit_leads`) with strict private-by-default security (`supabaseAdmin.ts`) and graceful `503` degradation when unconfigured.
+- **Resend + `gemini-3.5-flash-lite`:** Minimal-SDK transactional email and low-cost JSON extraction without heavyweight orchestration frameworks.
 
-## 4. Complete File Map
+## 4. How LLM Cost and Latency Stay Bounded
+
+- **Zero LLM calls in core math:** Manual edits, preset switches, currency toggling, and `POST /api/reports` run zero LLM requests (`<1ms` compute).
+- **Input & output token ceilings:** `POST /api/intake` rejects descriptions `< 15` or `> 2,000` characters (`~500` input tokens + `~700` prompt tokens) and sets `maxOutputTokens: 1024` (`INTAKE_MAX_OUTPUT_TOKENS`) in `generationConfig` on `gemini-3.5-flash-lite` (`$0.30` in / `$2.50` out per 1M tokens).
+- **Hard `$5/day` spend cap (`src/lib/rateLimit.ts`):** Enforces `10` requests per `10` minutes per IP plus `DEFAULT_INTAKE_DAILY_CAP = 100` calls/day (`~$0.32/day` worst-case). Even if `INTAKE_DAILY_CAP` is raised via environment variable, `getIntakeDailyCap()` clamps it to `HARD_MAX_DAILY_INTAKE_CALLS` (`Math.floor(5 / WORST_CASE_COST_PER_INTAKE_USD)` = `1,582`), ensuring visitors cannot spend more than `$5/day`. When the cap is hit, `/api/intake` returns HTTP `429` with a clear prompt to use the Manual Workload tab.
+
+## 5. What Changes to Handle 10,000 Reports a Day
+
+1. **Distributed rate limiting:** Replace in-memory maps in `src/lib/rateLimit.ts` with Upstash Redis or a Supabase atomic counter so per-IP and daily caps hold across all serverless instances.
+2. **Async email queue & verified custom domain:** Move Resend delivery off the synchronous `POST /api/reports` path into a background queue (e.g. Inngest / QStash) with a verified domain so spikes never wait on SMTP/HTTP handshakes.
+3. **Cache immutable `/r/[slug]` snapshots & OG PNGs:** Because saved `/r/[slug]` reports are immutable snapshots, cache fetched rows via `'use cache'` (`cacheLife('max')`) and serve `/r/[slug]/opengraph-image` with long-lived `Cache-Control` / CDN caching (`s-maxage=86400`), reducing Postgres reads to near zero on viral shares.
+4. **Database pooling & partitioning:** Route server reads through Supavisor transaction pooling (`6543`) and partition or archive `audit_reports` older than 12 months once row counts cross millions.
+
+## 6. File Map
 
 | Path | Role |
 | --- | --- |
-| `src/app/layout.tsx` | Root HTML layout, `Inter` + `Geist_Mono` fonts, `metadataBase`, `#0B0C0E` canvas |
-| `src/app/globals.css` | Tailwind v4 theme variables (`--font-sans`, `--font-mono`, `#0B0C0E`) |
-| `src/app/page.tsx` | Home entry rendering `BurnAuditApp` |
-| `src/app/icon.png` | App Router favicon (`1024x1024` brand mark) |
-| `src/app/opengraph-image.tsx` | Root `1200x630` PNG OpenGraph card via `next/og` + `getOgLogoDataUri()` |
-| `src/app/api/intake/route.ts` | `POST /api/intake`: Zod validation, rate limit, Gemini REST call, strict `WorkloadSchema` output |
-| `src/app/api/reports/route.ts` | `POST /api/reports`: Zod validation, rate limit, server-side recompute, Supabase insert, Resend HTML email |
-| `src/app/r/[slug]/page.tsx` | Read-only shareable report page (PPR `<Suspense>`, `generateMetadata`, currency-consistent) |
-| `src/app/r/[slug]/not-found.tsx` | Graceful `404` page for invalid/missing slugs or unconfigured DB |
-| `src/app/r/[slug]/opengraph-image.tsx` | Dynamic `1200x630` PNG OpenGraph card for saved reports (`INR ` prefix for Satori Latin safety) |
-| `src/components/BurnAuditApp.tsx` | Client interactive calculator, presets, accordion rows, Recharts savings share, Export/Share modal |
-| `src/lib/schema.ts` | Strict Zod schemas (`WorkloadLineSchema`, `WorkloadSchema`, `TASK_TYPES`, `QUALITY_REQUIREMENTS`) |
-| `src/lib/pricing.ts` | Verified 6-provider / 23-model catalog (`checked 2026-12-18`), context thresholds, batch/cache flags |
-| `src/lib/costEngine.ts` | Pure deterministic sequential cost engine (`analyzeWorkload`, `analyzeWorkloadLine`, `MODEL_TASK_TIERS`) |
-| `src/lib/currency.ts` | Static indicative FX rates (`USD`, `INR`, `EUR`, `GBP`), `en-IN` formatting, unit-price precision |
-| `src/lib/reportPresentation.ts` | Shared human-readable ledger summaries, model trade-off copy, `formatPromoAlertForCurrency` |
-| `src/lib/rateLimit.ts` | In-memory per-IP sliding-window limiter + UTC daily global cap |
-| `src/lib/supabaseAdmin.ts` | Server-only Supabase admin client (`getSupabaseAdmin()`) |
-| `src/lib/ogLogo.ts` | Base64 loader for `public/burnaudit-logo-og.png` with HTTP & geometric fallbacks |
-| `supabase/schema.sql` | Postgres DDL (`audit_reports`, `audit_leads`), `service_role` grants, and RLS |
-| `public/burnaudit-logo.png` | Header brand logo (`BurnAuditApp.tsx` and `/r/[slug]/page.tsx`) |
-| `public/burnaudit-logo-og.png` | `128x128` real PNG (`6,167` bytes) traced into `next/og` serverless bundles via `next.config.ts` |
-| `tests/*.test.ts` | 5 Vitest suites (`schema`, `costEngine`, `currency`, `intake`, `reports`) totaling 24 passing tests |
+| `src/app/layout.tsx`, `src/app/globals.css`, `src/app/page.tsx` | Root dark graphite shell, fonts, `metadataBase`, home entry |
+| `src/app/api/intake/route.ts` | `POST /api/intake`: Zod validation, rate limit, Gemini parser |
+| `src/app/api/reports/route.ts` | `POST /api/reports`: server recompute, Supabase insert, Resend email |
+| `src/app/r/[slug]/page.tsx`, `not-found.tsx` | Public PPR read-only report + OG/Twitter metadata |
+| `src/app/opengraph-image.tsx`, `src/app/r/[slug]/opengraph-image.tsx` | `1200x630` PNG OG cards via `next/og` + `src/lib/ogLogo.ts` |
+| `src/components/BurnAuditApp.tsx` | Interactive UI, `localStorage` persistence, Recharts, Share/Alert modal |
+| `src/lib/schema.ts`, `pricing.ts`, `costEngine.ts` | Zod schemas, 23-model catalog, deterministic sequential engine |
+| `src/lib/currency.ts`, `reportPresentation.ts`, `rateLimit.ts`, `supabaseAdmin.ts`, `ogLogo.ts` | FX formatting, humanized copy, rate limiter, DB client, OG PNG loader |
+| `supabase/schema.sql` | Postgres tables, `service_role` grants, RLS policies |
+| `tests/*.test.ts` | 5 Vitest suites totaling `25` passing tests |

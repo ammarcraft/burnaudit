@@ -291,4 +291,56 @@ describe("POST /api/reports", () => {
     );
     expect(sentArgs.html).toContain("color:#34D399");
   });
+
+  it("persists optional lead metadata (companyName, role, monthlySpendBand, wantsPriceDropAlert) and falls back cleanly if columns are missing", async () => {
+    const leadPayloads: Array<Record<string, unknown>> = [];
+    let leadCallCount = 0;
+
+    mockSupabaseFrom.mockImplementation((table: string) => ({
+      insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+        if (table === "audit_leads") {
+          leadCallCount += 1;
+          leadPayloads.push(payload);
+          if (leadCallCount === 1) {
+            return Promise.resolve({
+              error: {
+                code: "42703",
+                message: 'column "company_name" does not exist',
+              },
+            });
+          }
+        }
+        return Promise.resolve({ error: null });
+      }),
+    }));
+    mockGetSupabaseAdmin.mockReturnValue({ from: mockSupabaseFrom });
+
+    const res = await POST(
+      makeReportRequest({
+        lines: [validLine],
+        currency: "USD",
+        email: "lead@example.com",
+        companyName: "Acme AI",
+        role: "CTO",
+        monthlySpendBand: "$2,000-$10,000/mo",
+        wantsPriceDropAlert: true,
+        wantsMeterlineFollowup: false,
+      })
+    );
+
+    expect(res.status).toBe(201);
+    expect(leadPayloads).toHaveLength(2);
+    expect(leadPayloads[0]).toMatchObject({
+      email: "lead@example.com",
+      company_name: "Acme AI",
+      role: "CTO",
+      monthly_spend_band: "$2,000-$10,000/mo",
+      wants_price_drop_alert: true,
+    });
+    expect(leadPayloads[1]).toMatchObject({
+      email: "lead@example.com",
+      wants_meterline_followup: false,
+    });
+    expect(leadPayloads[1]).not.toHaveProperty("company_name");
+  });
 });
