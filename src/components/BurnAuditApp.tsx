@@ -770,16 +770,16 @@ export default function BurnAuditApp() {
                             <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-500">
                               #{index + 1}
                             </span>
-                            <span className="shrink-0 text-xs capitalize text-zinc-400">
+                            <span className="hidden shrink-0 text-xs capitalize text-zinc-400 xl:inline">
                               {row.provider}
                             </span>
-                            <span className="min-w-0 truncate font-mono text-xs font-medium text-zinc-100 sm:text-[13px]">
+                            <span className="min-w-0 truncate font-mono text-xs font-medium text-zinc-100 sm:shrink-0 sm:overflow-visible sm:text-[13px]">
                               {row.modelId}
                             </span>
-                            <span className="hidden shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-zinc-400 md:inline">
-                              {formatCompactCount(row.requestsPerMonth)} req ·{" "}
+                            <span className="hidden min-w-0 truncate whitespace-nowrap font-mono text-xs tabular-nums text-zinc-400 lg:inline">
+                              {formatCompactCount(row.requestsPerMonth)} ·{" "}
                               {formatCompactCount(row.avgInputTokens)}/
-                              {formatCompactCount(row.avgOutputTokens)} tok
+                              {formatCompactCount(row.avgOutputTokens)}
                             </span>
                             <span className="shrink-0 whitespace-nowrap rounded bg-[#181B20] px-2 py-0.5 text-xs text-zinc-300">
                               {COMPACT_TASK_LABELS[row.taskType]}
@@ -1273,7 +1273,7 @@ export default function BurnAuditApp() {
                   </div>
                   <div className="p-3">
                     <div className="text-[11px] text-zinc-400">
-                      Optimised list
+                      Optimized list
                     </div>
                     <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-zinc-100">
                       {formatMoney(analysis.optimisedListMonthlyCost, currency)}
@@ -1303,7 +1303,7 @@ export default function BurnAuditApp() {
                     <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                     <div>
                       <div className="font-medium text-zinc-100">
-                        Already well-optimised (&lt;{" "}
+                        Already well-optimized (&lt;{" "}
                         {formatMoney(ALREADY_EFFICIENT_THRESHOLD_USD, currency)}
                         /mo list savings
                         {currency !== "USD" &&
@@ -1703,7 +1703,7 @@ export default function BurnAuditApp() {
                       <span className="text-zinc-200">
                         Meterline -20% assumption:
                       </span>{" "}
-                      Assumed committed-capacity pricing off optimised list
+                      Assumed committed-capacity pricing off optimized list
                       spend (not a promo coupon, no autopay).
                     </li>
                     <li>

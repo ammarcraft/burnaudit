@@ -135,7 +135,7 @@ export function buildHumanLeverSummary(
       return `Routes ${easyPct}% of routine requests to the cheapest suitable small model while keeping ${100 - easyPct}% on the primary recommendation.`;
     }
     case "meterline_commitment": {
-      return `Applies assumed committed-capacity pricing (-20% off optimised list spend; not a promo coupon, no autopay), saving ${formatMoney(savingsUsd, currency)}/mo.`;
+      return `Applies assumed committed-capacity pricing (-20% off optimized list spend; not a promo coupon, no autopay), saving ${formatMoney(savingsUsd, currency)}/mo.`;
     }
   }
 }

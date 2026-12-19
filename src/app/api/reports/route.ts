@@ -61,7 +61,7 @@ function buildReportEmailHtml(params: {
   const baseline = escapeHtml(
     formatMoney(analysis.baselineMonthlyCost, currency)
   );
-  const optimisedList = escapeHtml(
+  const optimizedList = escapeHtml(
     formatMoney(analysis.optimisedListMonthlyCost, currency)
   );
   const meterline = escapeHtml(formatMoney(analysis.finalMonthlyCost, currency));
@@ -86,8 +86,8 @@ function buildReportEmailHtml(params: {
           <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#f4f4f5;">${baseline}${usdSuffix(analysis.baselineMonthlyCost)}</td>
         </tr>
         <tr>
-          <td style="padding:8px 0;border-bottom:1px solid #27272a;color:#a1a1aa;">Optimised list spend</td>
-          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#f4f4f5;">${optimisedList}${usdSuffix(analysis.optimisedListMonthlyCost)}</td>
+          <td style="padding:8px 0;border-bottom:1px solid #27272a;color:#a1a1aa;">Optimized list spend</td>
+          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#f4f4f5;">${optimizedList}${usdSuffix(analysis.optimisedListMonthlyCost)}</td>
         </tr>
         <tr>
           <td style="padding:8px 0;border-bottom:1px solid #27272a;color:#a1a1aa;">With Meterline (-20% assumed)</td>
@@ -104,7 +104,7 @@ function buildReportEmailHtml(params: {
           : ""
       }
       <a href="${escapeHtml(reportUrl)}" style="display:inline-block;background-color:#34d399;color:#09090b;font-weight:600;font-size:13px;padding:10px 16px;border-radius:6px;text-decoration:none;">View interactive report</a>
-      <div style="margin-top:14px;font-size:11px;color:#71717a;word-break:break-all;">${escapeHtml(reportUrl)}</div>
+      <div style="margin-top:14px;font-size:11px;color:#34D399;word-break:break-all;"><a href="${escapeHtml(reportUrl)}" style="color:#34D399;text-decoration:underline;">${escapeHtml(reportUrl)}</a></div>
     </div>
   </body>
 </html>`.trim();
@@ -192,6 +192,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   });
 
   if (reportError) {
+    console.error("[api/reports] Failed to insert audit_reports row:", reportError.message);
     return NextResponse.json(
       { error: "Failed to save audit report. Please try again." },
       { status: 500 }
@@ -241,6 +242,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         });
 
         if (sendError) {
+          console.error("[api/reports] Resend send failed:", sendError.message);
           emailStatus = "failed";
           emailNote = `Report saved, but email failed (${sendError.message}). Copy your shareable link above.`;
         } else {
@@ -248,6 +250,10 @@ export async function POST(request: Request): Promise<NextResponse> {
           emailNote = `Summary email sent to ${email}.`;
         }
       } catch (err) {
+        console.error(
+          "[api/reports] Resend request threw:",
+          err instanceof Error ? err.message : "Unknown error"
+        );
         emailStatus = "failed";
         const msg = err instanceof Error ? err.message : "Email request failed";
         emailNote = `Report saved, but email failed (${msg}). Copy your shareable link above.`;

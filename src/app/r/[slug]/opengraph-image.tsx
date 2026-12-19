@@ -14,35 +14,62 @@ interface OgImageProps {
 }
 
 export default async function ReportOpenGraphImage({ params }: OgImageProps) {
-  const { slug } = await params;
-
   let hasReport = false;
   let currency: CurrencyCode = "USD";
   let baselineUsd = 0;
   let savingsUsd = 0;
 
-  if (REPORT_SLUG_REGEX.test(slug)) {
-    const supabase = getSupabaseAdmin();
-    if (supabase) {
-      const { data } = await supabase
-        .from("audit_reports")
-        .select("currency, baseline_monthly_usd, savings_monthly_usd")
-        .eq("slug", slug)
-        .maybeSingle();
+  try {
+    const { slug } = await params;
 
-      if (data) {
-        hasReport = true;
-        currency = isCurrencyCode(data.currency) ? data.currency : "USD";
-        baselineUsd = Number(data.baseline_monthly_usd) || 0;
-        savingsUsd = Number(data.savings_monthly_usd) || 0;
+    if (REPORT_SLUG_REGEX.test(slug)) {
+      const supabase = getSupabaseAdmin();
+      if (supabase) {
+        const { data, error } = await supabase
+          .from("audit_reports")
+          .select("currency, baseline_monthly_usd, savings_monthly_usd")
+          .eq("slug", slug)
+          .maybeSingle();
+
+        if (error) {
+          console.error(
+            "[opengraph-image] Supabase query failed:",
+            error.message
+          );
+        } else if (data) {
+          hasReport = true;
+          currency = isCurrencyCode(data.currency) ? data.currency : "USD";
+          baselineUsd = Number(data.baseline_monthly_usd) || 0;
+          savingsUsd = Number(data.savings_monthly_usd) || 0;
+        }
       }
     }
+  } catch (err) {
+    console.error(
+      "[opengraph-image] Unexpected error:",
+      err instanceof Error ? err.message : "Unknown error"
+    );
+    hasReport = false;
   }
 
-  const formattedSavings = formatMoney(savingsUsd, currency);
-  const formattedBaseline = formatMoney(baselineUsd, currency);
+  let formattedSavings = "$0";
+  let formattedBaseline = "$0";
+  try {
+    formattedSavings = formatMoney(savingsUsd, currency);
+    formattedBaseline = formatMoney(baselineUsd, currency);
+  } catch (err) {
+    console.error(
+      "[opengraph-image] Currency formatting error:",
+      err instanceof Error ? err.message : "Unknown error"
+    );
+    hasReport = false;
+  }
+
   const pctSaved =
     baselineUsd > 0 ? Math.round((savingsUsd / baselineUsd) * 100) : 0;
+  const savingsLabel = `${formattedSavings}/mo`;
+  const pctLabel = `-${pctSaved}% est.`;
+  const baselineLabel = `From ${formattedBaseline}/mo baseline · Currency: ${currency}`;
 
   return new ImageResponse(
     (
@@ -85,6 +112,7 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
             >
               <div
                 style={{
+                  display: "flex",
                   width: "6px",
                   height: "14px",
                   borderRadius: "3px",
@@ -94,6 +122,7 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
               />
               <div
                 style={{
+                  display: "flex",
                   width: "6px",
                   height: "24px",
                   borderRadius: "3px",
@@ -103,6 +132,7 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
               />
               <div
                 style={{
+                  display: "flex",
                   width: "6px",
                   height: "18px",
                   borderRadius: "3px",
@@ -155,7 +185,14 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
               padding: "40px 44px",
             }}
           >
-            <div style={{ fontSize: "20px", color: "#A1A1AA", marginBottom: "10px" }}>
+            <div
+              style={{
+                display: "flex",
+                fontSize: "20px",
+                color: "#A1A1AA",
+                marginBottom: "10px",
+              }}
+            >
               Estimated monthly savings
             </div>
             <div style={{ display: "flex", alignItems: "baseline" }}>
@@ -167,7 +204,7 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
                   marginRight: "16px",
                 }}
               >
-                {formattedSavings}/mo
+                {savingsLabel}
               </span>
               <span
                 style={{
@@ -179,11 +216,18 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
                   padding: "6px 14px",
                 }}
               >
-                -{pctSaved}% est.
+                {pctLabel}
               </span>
             </div>
-            <div style={{ fontSize: "22px", color: "#A1A1AA", marginTop: "16px" }}>
-              From {formattedBaseline}/mo baseline · Currency: {currency}
+            <div
+              style={{
+                display: "flex",
+                fontSize: "22px",
+                color: "#A1A1AA",
+                marginTop: "16px",
+              }}
+            >
+              {baselineLabel}
             </div>
           </div>
         ) : (
@@ -197,12 +241,25 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
               padding: "40px 44px",
             }}
           >
-            <div style={{ fontSize: "48px", fontWeight: 700, color: "#FFFFFF" }}>
+            <div
+              style={{
+                display: "flex",
+                fontSize: "48px",
+                fontWeight: 700,
+                color: "#FFFFFF",
+              }}
+            >
               Deterministic LLM API Cost Audit
             </div>
-            <div style={{ fontSize: "22px", color: "#A1A1AA", marginTop: "16px" }}>
-              Model right-sizing · Prompt caching · Batch &amp; off-peak ·
-              Routing
+            <div
+              style={{
+                display: "flex",
+                fontSize: "22px",
+                color: "#A1A1AA",
+                marginTop: "16px",
+              }}
+            >
+              Model right-sizing · Prompt caching · Batching · 60/40 Routing
             </div>
           </div>
         )}

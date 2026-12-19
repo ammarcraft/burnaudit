@@ -216,7 +216,7 @@ async function SharedReportContent({ params }: PageProps) {
                 </div>
               </div>
               <div className="p-3">
-                <div className="text-[11px] text-zinc-400">Optimised list</div>
+                <div className="text-[11px] text-zinc-400">Optimized list</div>
                 <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-zinc-100">
                   {formatMoney(analysis.optimisedListMonthlyCost, currency)}
                 </div>
@@ -238,7 +238,7 @@ async function SharedReportContent({ params }: PageProps) {
                 <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 <div>
                   <span className="font-medium text-zinc-100">
-                    Already well-optimised (&lt;{" "}
+                    Already well-optimized (&lt;{" "}
                     {formatMoney(ALREADY_EFFICIENT_THRESHOLD_USD, currency)}/mo
                     list savings
                     {currency !== "USD" &&
@@ -506,7 +506,7 @@ async function SharedReportContent({ params }: PageProps) {
             </li>
             <li>
               <span className="text-zinc-200">Meterline committed capacity:</span>{" "}
-              Assumed -20% committed-capacity pricing off optimised list spend
+              Assumed -20% committed-capacity pricing off optimized list spend
               (not a promo coupon, no autopay).
             </li>
             <li>
