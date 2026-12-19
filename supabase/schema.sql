@@ -26,6 +26,12 @@ create table if not exists public.audit_leads (
   created_at timestamptz not null default now()
 );
 
+-- Grant explicit Data API access strictly to server-side service_role (public anon stays blocked).
+grant usage on schema public to service_role;
+grant select, insert on table public.audit_reports to service_role;
+grant select, insert on table public.audit_leads to service_role;
+
+
 -- Enable Row Level Security on both tables with NO public anon read/write policies.
 alter table public.audit_reports enable row level security;
 alter table public.audit_leads enable row level security;
