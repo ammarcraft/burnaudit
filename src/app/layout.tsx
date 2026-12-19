@@ -12,7 +12,20 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+function resolveMetadataBase(): URL {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured);
+    } catch {
+      // Fallback to default URL if invalid
+    }
+  }
+  return new URL("https://burnaudit.vercel.app");
+}
+
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
   title: "BurnAudit — LLM API Cost Audit by Meterline",
   description:
     "Deterministic multi-line LLM API cost audit covering model right-sizing, prompt caching, batching, and routing.",

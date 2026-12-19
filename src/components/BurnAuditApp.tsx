@@ -10,7 +10,9 @@ import {
   Copy,
   ExternalLink,
   Plus,
+  Share2,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   Bar,
@@ -25,11 +27,8 @@ import {
   ALREADY_EFFICIENT_THRESHOLD_USD,
   AMORTIZED_CACHE_WRITE_REQUESTS,
   METERLINE_CTA_THRESHOLD_USD,
-  ROUTING_EASY_SHARE,
   analyzeWorkload,
   calculateBaselineMonthlyCost,
-  type LeverId,
-  type ModelOption,
   type WorkloadAnalysisResult,
 } from "@/lib/costEngine";
 import {
@@ -44,15 +43,21 @@ import {
   MODELS,
   MODELS_BY_ID,
   getModelPricing,
-  type ModelPricing,
   type ProviderId,
 } from "@/lib/pricing";
+import {
+  COMPACT_TASK_LABELS,
+  QUALITY_LABELS,
+  TASK_LABELS,
+  buildHumanModelTradeOff,
+  buildLedgerRows,
+  buildSavingsShareData,
+  type SavingsShareDatum,
+} from "@/lib/reportPresentation";
 import {
   QUALITY_REQUIREMENTS,
   TASK_TYPES,
   WorkloadSchema,
-  type QualityRequirement,
-  type TaskType,
   type WorkloadLine,
 } from "@/lib/schema";
 
@@ -75,30 +80,6 @@ const PROVIDERS: readonly { id: ProviderId; label: string }[] = [
   { id: "mistral", label: "Mistral" },
   { id: "groq", label: "Groq" },
 ];
-
-const TASK_LABELS: Record<TaskType, string> = {
-  chat: "Chat & support",
-  classification_extraction: "Classification & triage",
-  summarisation: "Summarisation",
-  code_generation: "Code generation",
-  rag_qa: "RAG & Q&A",
-  agentic_multi_step: "Agentic workflows",
-};
-
-const COMPACT_TASK_LABELS: Record<TaskType, string> = {
-  chat: "Chat",
-  classification_extraction: "Triage",
-  summarisation: "Summary",
-  code_generation: "Code Gen",
-  rag_qa: "RAG",
-  agentic_multi_step: "Agentic",
-};
-
-const QUALITY_LABELS: Record<QualityRequirement, string> = {
-  must_stay_frontier: "Frontier only",
-  good_enough: "Balanced (mid+)",
-  cheapest_that_works: "Lowest cost",
-};
 
 const PRESETS: readonly PresetDefinition[] = [
   {
@@ -309,103 +290,6 @@ function useHasMounted(): boolean {
   );
 }
 
-interface SavingsShareDatum {
-  lever: LeverId;
-  label: string;
-  sharePct: number;
-  savingsUsd: number;
-  fill: string;
-}
-
-interface LedgerRow {
-  lever: LeverId;
-  step: string;
-  summary: string;
-  deltaUsd: number;
-  remainingUsd: number;
-}
-
-function buildHumanLeverSummary(
-  lever: LeverId,
-  analysis: WorkloadAnalysisResult,
-  savingsUsd: number,
-  currency: CurrencyCode
-): string {
-  const lineCount = analysis.lines.length;
-  const lineWord = lineCount === 1 ? "line" : "lines";
-
-  switch (lever) {
-    case "baseline": {
-      const uniqueModels = Array.from(
-        new Set(analysis.lines.map((l) => l.currentModel.modelId))
-      );
-      return `Baseline spend across ${lineCount} workload ${lineWord} (${uniqueModels.join(", ")}) at standard list rates.`;
-    }
-    case "model_downgrade": {
-      if (savingsUsd <= 0) {
-        return "Current model choices already meet your quality requirements at the lowest list cost.";
-      }
-      const switchedCount = analysis.lines.filter(
-        (l) => l.recommendedModel.modelId !== l.currentModel.modelId
-      ).length;
-      return `Right-sizes ${switchedCount} workload ${
-        switchedCount === 1 ? "line" : "lines"
-      } to lower-cost eligible models, saving ${formatMoney(savingsUsd, currency)}/mo.`;
-    }
-    case "prompt_caching": {
-      if (savingsUsd <= 0) {
-        return "No caching savings applied because repeated prefix share is 0% or caching is unsupported on the recommended models.";
-      }
-      return `Caches repeated input prefixes on the recommended models (amortized 1 write per ${AMORTIZED_CACHE_WRITE_REQUESTS} requests), saving ${formatMoney(savingsUsd, currency)}/mo.`;
-    }
-    case "batch_processing": {
-      if (savingsUsd <= 0) {
-        return "No batch or off-peak discount applied (0% batch-eligible traffic or unsupported on the recommended models).";
-      }
-      const usesOffPeak = analysis.lines.some(
-        (l) =>
-          l.recommendedModel.batchViaOffPeak && l.line.batchEligibleShare > 0
-      );
-      return usesOffPeak
-        ? `Routes deferrable traffic to batch APIs and DeepSeek off-peak windows without double-counting cached tokens, saving ${formatMoney(savingsUsd, currency)}/mo.`
-        : `Shifts batch-eligible requests to async 50%-discounted batch queues without double-counting cached slices, saving ${formatMoney(savingsUsd, currency)}/mo.`;
-    }
-    case "model_routing": {
-      if (savingsUsd <= 0) {
-        return "Skipped because recommended models are already small-tier or locked to frontier quality.";
-      }
-      const easyPct = Math.round(ROUTING_EASY_SHARE * 100);
-      return `Routes ${easyPct}% of routine requests to the cheapest suitable small model while keeping ${100 - easyPct}% on the primary recommendation.`;
-    }
-    case "meterline_commitment": {
-      return `Applies an assumed 20% Meterline committed capacity discount off the optimised list spend, saving ${formatMoney(savingsUsd, currency)}/mo.`;
-    }
-  }
-}
-
-function buildHumanModelTradeOff(
-  option: ModelOption,
-  currentModel: ModelPricing,
-  baselineCostUsd: number,
-  taskType: TaskType
-): string {
-  if (option.modelId === currentModel.modelId) {
-    return "Retains your current model; already lowest cost for this quality tier.";
-  }
-  const pctDiff =
-    baselineCostUsd > 0
-      ? Math.round(((baselineCostUsd - option.monthlyCost) / baselineCostUsd) * 100)
-      : 0;
-  const pctLabel =
-    pctDiff >= 0 ? `${pctDiff}% lower baseline` : `${Math.abs(pctDiff)}% higher baseline`;
-  const taskName = TASK_LABELS[taskType];
-
-  if (option.tier === currentModel.tier) {
-    return `Same ${option.tier} tier for ${taskName}, at ${pctLabel}.`;
-  }
-  return `Moves from ${currentModel.tier} to ${option.tier} tier for ${taskName}, at ${pctLabel}.`;
-}
-
 export default function BurnAuditApp() {
   const hasMounted = useHasMounted();
   const currency = useSyncExternalStore(
@@ -433,6 +317,20 @@ export default function BurnAuditApp() {
     message: string;
   } | null>(null);
 
+  // Export / Share modal state
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareEmail, setShareEmail] = useState("");
+  const [wantsMeterlineFollowup, setWantsMeterlineFollowup] = useState(false);
+  const [shareLoading, setShareLoading] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareResult, setShareResult] = useState<{
+    slug: string;
+    url: string;
+    emailStatus: string;
+    emailNote: string;
+  } | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
   const validationResult = useMemo(() => {
     const cleanLines = rows.map((row) => {
       const { id, ...line } = row;
@@ -449,57 +347,15 @@ export default function BurnAuditApp() {
     return analyzeWorkload(validationResult.data);
   }, [validationResult]);
 
-  const savingsShareData: SavingsShareDatum[] = useMemo(() => {
-    if (!analysis) {
-      return [];
-    }
-    const items: { lever: LeverId; label: string; fill: string }[] = [
-      { lever: "model_downgrade", label: "Right-sizing", fill: "#34D399" },
-      { lever: "prompt_caching", label: "Caching", fill: "#10B981" },
-      { lever: "batch_processing", label: "Batch / off-peak", fill: "#6EE7B7" },
-      { lever: "model_routing", label: "Routing", fill: "#A7F3D0" },
-      { lever: "meterline_commitment", label: "Meterline -20%", fill: "#71717A" },
-    ];
-    const total = analysis.totalSavings;
-    return items.map((item) => {
-      const savingsUsd = analysis.savingsByLever[item.lever];
-      const sharePct = total > 0 ? (savingsUsd / total) * 100 : 0;
-      return {
-        ...item,
-        savingsUsd,
-        sharePct: Number(sharePct.toFixed(1)),
-      };
-    });
-  }, [analysis]);
+  const savingsShareData = useMemo(
+    () => (analysis ? buildSavingsShareData(analysis) : []),
+    [analysis]
+  );
 
-  const ledgerRows: LedgerRow[] = useMemo(() => {
-    if (!analysis) {
-      return [];
-    }
-    const steps: { lever: LeverId; step: string }[] = [
-      { lever: "baseline", step: "Baseline" },
-      { lever: "model_downgrade", step: "Model right-sizing" },
-      { lever: "prompt_caching", step: "Prompt caching" },
-      { lever: "batch_processing", step: "Batch / off-peak" },
-      { lever: "model_routing", step: "Model routing" },
-      { lever: "meterline_commitment", step: "Meterline (-20% assumed)" },
-    ];
-
-    let running = analysis.baselineMonthlyCost;
-    return steps.map(({ lever, step }) => {
-      const deltaUsd = analysis.savingsByLever[lever];
-      if (lever !== "baseline") {
-        running = Math.max(0, running - deltaUsd);
-      }
-      return {
-        lever,
-        step,
-        summary: buildHumanLeverSummary(lever, analysis, deltaUsd, currency),
-        deltaUsd,
-        remainingUsd: running,
-      };
-    });
-  }, [analysis, currency]);
+  const ledgerRows = useMemo(
+    () => (analysis ? buildLedgerRows(analysis, currency) : []),
+    [analysis, currency]
+  );
 
   const allWarnings = useMemo(() => {
     if (!analysis) {
@@ -660,6 +516,76 @@ export default function BurnAuditApp() {
       });
     } finally {
       setIntakeLoading(false);
+    }
+  }
+
+  function openShareModal() {
+    setShareError(null);
+    setShareResult(null);
+    setCopiedLink(false);
+    setShareOpen(true);
+  }
+
+  async function handleShareSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!validationResult.success) {
+      setShareError("Fix invalid workload inputs before saving.");
+      return;
+    }
+
+    setShareLoading(true);
+    setShareError(null);
+    setCopiedLink(false);
+
+    const trimmedEmail = shareEmail.trim();
+    try {
+      const response = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lines: validationResult.data.lines,
+          currency,
+          email: trimmedEmail || undefined,
+          sendEmail: Boolean(trimmedEmail),
+          wantsMeterlineFollowup,
+        }),
+      });
+
+      const data = (await response.json()) as {
+        slug?: string;
+        url?: string;
+        emailStatus?: string;
+        emailNote?: string;
+        error?: string;
+      };
+
+      if (!response.ok || !data.slug || !data.url) {
+        setShareError(
+          data.error ?? `Failed to save report (HTTP ${response.status}).`
+        );
+        return;
+      }
+
+      setShareResult({
+        slug: data.slug,
+        url: data.url,
+        emailStatus: data.emailStatus ?? "skipped",
+        emailNote: data.emailNote ?? "",
+      });
+    } catch {
+      setShareError("Network error while saving report. Please try again.");
+    } finally {
+      setShareLoading(false);
+    }
+  }
+
+  async function handleCopyShareUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setCopiedLink(false);
     }
   }
 
@@ -1329,12 +1255,12 @@ export default function BurnAuditApp() {
                     )}
                   </div>
 
-                  {savingsPct > 60 && (
-                    <p className="mt-3 border-t border-white/[0.07] pt-2.5 text-xs text-zinc-400">
-                      Assumes cross-provider migration passes your quality
-                      evals.
-                    </p>
-                  )}
+                  <p className="mt-3 border-t border-white/[0.07] pt-2.5 text-xs text-zinc-400">
+                    Estimates — run your own quality evals before downgrading.
+                    {savingsPct > 60
+                      ? " Switching to smaller models may require prompt-tuning or implementation adjustments."
+                      : ""}
+                  </p>
                 </div>
 
                 {/* 3 Crisp Hairline-Divided Metrics */}
@@ -1361,10 +1287,15 @@ export default function BurnAuditApp() {
                       {formatMoney(analysis.finalMonthlyCost, currency)}
                     </div>
                     <div className="text-[10px] text-zinc-500">
-                      -20% assumed
+                      -20% capacity
                     </div>
                   </div>
                 </div>
+
+                <p className="text-[11px] text-zinc-400">
+                  Meterline -20%: assumed committed-capacity pricing (not a
+                  promo coupon, no autopay).
+                </p>
 
                 {/* Conditional Honest / High-Savings Notices */}
                 {analysis.isAlreadyEfficient && (
@@ -1391,28 +1322,30 @@ export default function BurnAuditApp() {
                 )}
 
                 {analysis.showMeterlineCta && (
-                  <div className="space-y-2.5 rounded-md border border-white/[0.08] bg-[#181B20] p-3">
-                    <div className="text-xs text-zinc-300">
-                      <span className="font-medium text-zinc-100">
-                        High-impact audit (&gt;{" "}
-                        {formatMoney(METERLINE_CTA_THRESHOLD_USD, currency)}/mo
-                        {currency !== "USD" &&
-                          ` · ≈ $${METERLINE_CTA_THRESHOLD_USD.toLocaleString()} USD`}
-                        )
-                      </span>
-                      <p className="mt-0.5 text-zinc-400">
-                        Shareable report links &amp; email delivery coming soon.
-                      </p>
+                  <div className="rounded-md border border-white/[0.08] bg-[#181B20] p-3 text-xs text-zinc-300">
+                    <div className="font-medium text-zinc-100">
+                      High-impact audit (&gt;{" "}
+                      {formatMoney(METERLINE_CTA_THRESHOLD_USD, currency)}/mo
+                      {currency !== "USD" &&
+                        ` · ≈ $${METERLINE_CTA_THRESHOLD_USD.toLocaleString()} USD`}
+                      )
                     </div>
-                    <button
-                      type="button"
-                      disabled
-                      className="w-full cursor-not-allowed rounded border border-white/[0.08] bg-[#121417] px-3 py-1.5 text-xs font-medium text-zinc-500"
-                    >
-                      Export / Share report
-                    </button>
+                    <p className="mt-0.5 text-zinc-400">
+                      Save a shareable snapshot or optionally request Meterline
+                      committed-capacity pricing (not a promo coupon, no
+                      autopay).
+                    </p>
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  onClick={openShareModal}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-white/[0.12] bg-[#181B20] px-3.5 py-2 text-xs font-medium text-zinc-100 transition-colors hover:border-white/[0.25] hover:bg-white/[0.06]"
+                >
+                  <Share2 className="h-3.5 w-3.5 text-emerald-400" />
+                  Export / Share report
+                </button>
 
                 {/* Horizontal Savings Share Breakdown (Recharts vertical-layout BarChart) */}
                 <div className="border-t border-white/[0.07] pt-3.5">
@@ -1760,6 +1693,20 @@ export default function BurnAuditApp() {
                 <div className="space-y-3 border-t border-white/[0.07] px-4 py-4 text-xs leading-relaxed text-zinc-400 sm:px-6">
                   <ul className="list-disc space-y-1.5 pl-4">
                     <li>
+                      <span className="text-zinc-200">
+                        Pay-as-you-go metered billing:
+                      </span>{" "}
+                      Calculations model metered per-token API usage, not fixed
+                      monthly consumer chat subscriptions.
+                    </li>
+                    <li>
+                      <span className="text-zinc-200">
+                        Meterline -20% assumption:
+                      </span>{" "}
+                      Assumed committed-capacity pricing off optimised list
+                      spend (not a promo coupon, no autopay).
+                    </li>
+                    <li>
                       <span className="text-zinc-200">FX disclaimer:</span>{" "}
                       {FX_DISCLOSURE}
                     </li>
@@ -1830,6 +1777,172 @@ export default function BurnAuditApp() {
           </div>
         )}
       </main>
+
+      {/* Export / Share Report Modal */}
+      {shareOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div className="w-full max-w-md rounded-lg border border-white/[0.1] bg-[#121417] p-5 text-zinc-100">
+            <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] pb-3">
+              <div>
+                <h2
+                  id="share-modal-title"
+                  className="text-sm font-semibold text-white"
+                >
+                  Export &amp; share audit report
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Recomputes figures server-side and generates a read-only link.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close share dialog"
+                onClick={() => setShareOpen(false)}
+                className="rounded p-1 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {!shareResult ? (
+              <form onSubmit={handleShareSubmit} className="mt-4 space-y-4">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-zinc-300">
+                    Email me this report link — optional
+                  </span>
+                  <input
+                    type="email"
+                    value={shareEmail}
+                    onChange={(e) => setShareEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+                  />
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={wantsMeterlineFollowup}
+                    onChange={(e) =>
+                      setWantsMeterlineFollowup(e.target.checked)
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0C0E] accent-emerald-400"
+                  />
+                  <span>
+                    Ask Meterline about committed-capacity pricing (optional —
+                    no autopay)
+                  </span>
+                </label>
+
+                <p className="text-[11px] leading-relaxed text-zinc-500">
+                  Estimates — run your own quality evals before downgrading.
+                  Meterline -20% reflects assumed committed-capacity pricing (not
+                  a promo coupon, no autopay).
+                </p>
+
+                {shareError && (
+                  <div className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-[#181B20] p-3 text-xs text-rose-200">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                    <span>{shareError}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(false)}
+                    className="rounded-md border border-white/[0.08] px-3 py-1.5 text-xs font-medium text-zinc-300 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={shareLoading}
+                    className="rounded-md bg-emerald-400 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {shareLoading
+                      ? "Saving report..."
+                      : "Save & generate link"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-zinc-300">
+                    Shareable report link
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={shareResult.url}
+                      className="min-w-0 flex-1 rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 font-mono text-xs text-zinc-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleCopyShareUrl(shareResult.url)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.12] bg-[#181B20] px-3 py-2 text-xs font-medium text-zinc-100 hover:border-white/[0.25]"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-md border border-white/[0.08] bg-[#181B20] p-3 text-xs text-zinc-300">
+                  <div className="font-medium text-zinc-100">
+                    Email status:{" "}
+                    <span className="font-mono text-emerald-400">
+                      {shareResult.emailStatus}
+                    </span>
+                  </div>
+                  {shareResult.emailNote && (
+                    <p className="mt-1 text-zinc-400">
+                      {shareResult.emailNote}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShareResult(null)}
+                    className="text-xs text-zinc-400 hover:text-zinc-200"
+                  >
+                    Save another snapshot
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={`/r/${shareResult.slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-400 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-300"
+                    >
+                      Open report
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
