@@ -118,3 +118,12 @@ All pricing data below was **checked 2026-12-18**. All rates are in **USD per 1M
 | `qwen/qwen3.8-27b` | flagship | $0.80 | $4.00 | Unsupported (`null`) | `0` (unsupported; not in official Batch API supported models) | N/A | N/A | `false` |
 | `openai/gpt-oss-120b` | mid | $0.33 | $0.71 | $0.165 (auto, no write fee) | `0.5` | $0.165 | $0.355 | `false` |
 | `openai/gpt-oss-20b` | small | $0.17 | $0.36 | $0.085 (auto, no write fee) | `0.5` | $0.085 | $0.18 | `false` |
+
+---
+
+## Catalog Cross-Check (`src/lib/pricing.ts`)
+
+- All 6 providers and 23 `modelId` definitions in `src/lib/pricing.ts` (`PRICING_CHECKED_AT = "2026-12-18"`) match the verified figures above.
+- **OpenAI cache write fields:** OpenAI lists 30-minute and 12-hour cache write tiers (`cacheWrite30mPer1M`, `longCacheWrite30mPer1M`) rather than 5-minute writes; `src/lib/pricing.ts` leaves `cacheWrite5mPer1M` as `null` and stores the 30-minute rate in `cacheWrite30mPer1M` / `longCacheWrite30mPer1M`, which `getEffectiveRates()` reads via fallback without altering math.
+- **DeepSeek off-peak mapping:** `batchViaOffPeak: true` with `batchDiscount: 0.5` represents off-peak scheduling (50% of Peak) because DeepSeek lists no separate Batch API.
+- **Stacking defaults:** `stackCacheWithBatch` is `true` only for OpenAI and Google (where batch cache-read rates are explicitly published) and `false` for Anthropic, DeepSeek, Mistral, and Groq.

@@ -1,12 +1,12 @@
 # Customer Conversations — BurnAudit
 
-Three async WhatsApp interviews conducted on **2026-12-18** with 3rd-year B.Tech IT builders in Pune (names and company/project identifiers anonymized for privacy). Two respondents also reviewed screenshots of the redesigned BurnAudit dark dashboard.
+Three async WhatsApp interviews conducted on **2026-12-18** with 3rd-year B.Tech IT builders in Pune (first names used with permission; company/project identifiers omitted for privacy). Two respondents also reviewed screenshots of the redesigned BurnAudit dark dashboard.
 
-> **Disclosure & limitations:** All three respondents are student/intern builders; none had verified direct production API billing ownership (`#1` unverified intern scope, `#2` and `#3` free tier only). No spend figures, quotes, or testimonials were fabricated. If a paid-API production builder completes a follow-up call before submission, it will be appended below as Conversation #4.
+> **Disclosure & limitations:** All three respondents are student/intern builders; none had verified direct production API billing ownership (Aniket: unverified intern scope; Gulshan and Aryan: free tier only). No spend figures, quotes, or testimonials were fabricated. If a paid-API production builder completes a follow-up call later, it can be appended as Conversation #4.
 
 ---
 
-## Conversation #1 — Workflow Automation Intern (Anonymized; 3rd-year IT student)
+## Conversation #1 — Aniket (Workflow Automation Intern; 3rd-year IT student)
 - **Format & Date:** Async WhatsApp interview + UI screenshot review, 2026-12-18 *(note: some early framing replies were AI-assisted and excluded; only firsthand workflow context, personal opinions, and UI feedback are retained)*.
 - **Context / Role:** Built Agentic AI workflows in n8n during an internship, focused on assembling flows and sourcing lower-cost LLM APIs.
 - **Stack Explored:** Gemini API and OpenRouter (planning access to DeepSeek, Mistral, and Qwen), plus local inference via Ollama with Llama 3.2.
@@ -28,7 +28,7 @@ Three async WhatsApp interviews conducted on **2026-12-18** with 3rd-year B.Tech
 
 ---
 
-## Conversation #2 — 3rd-Year IT Student Builder (Anonymized; high-level AI project)
+## Conversation #2 — Gulshan (3rd-Year IT Student Builder; high-level AI project)
 - **Format & Date:** Async WhatsApp interview + UI screenshot review, 2026-12-18.
 - **Context / Role:** Student developer building a high-level software/AI project.
 - **Current Stack & Monthly Spend:** **$0 / free tier only** — has not used paid LLM APIs yet; uses free token allowances and consumer/coding tools (mentioned Claude Code, ChatGPT, and Gemini).
@@ -48,7 +48,7 @@ Three async WhatsApp interviews conducted on **2026-12-18** with 3rd-year B.Tech
 
 ---
 
-## Conversation #3 — 3rd-Year IT Student, ML Modeling & Testing Focus (Anonymized)
+## Conversation #3 — Aryan (3rd-Year IT Student, ML Modeling & Testing Focus)
 - **Format & Date:** Async WhatsApp interview, 2026-12-18 *(UI screenshot review not yet conducted)*.
 - **Context / Role:** Classmate experienced in building and testing ML models.
 - **Current Stack & Monthly Spend:** **$0 / free tier only** — uses only whatever free allowances/limits are available.
