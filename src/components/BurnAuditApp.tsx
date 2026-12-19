@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import {
   AlertCircle,
@@ -672,14 +673,24 @@ export default function BurnAuditApp() {
       {/* Clean Slim Header */}
       <header className="border-b border-white/[0.07] bg-[#0B0C0E]">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-baseline gap-2">
-              <h1 className="text-base font-semibold tracking-tight text-white">
-                BurnAudit
-              </h1>
-              <span className="text-xs font-normal text-zinc-500">
-                by Meterline
-              </span>
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2.5">
+              <Image
+                src="/burnaudit-logo.png"
+                alt="BurnAudit logo"
+                width={28}
+                height={28}
+                priority
+                className="h-7 w-7 shrink-0 rounded-md"
+              />
+              <div className="flex items-baseline gap-2">
+                <h1 className="text-base font-semibold tracking-tight text-white">
+                  BurnAudit
+                </h1>
+                <span className="text-xs font-normal text-zinc-500">
+                  by Meterline
+                </span>
+              </div>
             </div>
             <p className="text-xs text-zinc-400 sm:text-sm">
               Deterministic LLM API cost audit across model right-sizing,
