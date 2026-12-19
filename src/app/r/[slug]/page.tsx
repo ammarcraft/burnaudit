@@ -9,7 +9,6 @@ import {
   type WorkloadAnalysisResult,
 } from "@/lib/costEngine";
 import {
-  FX_DISCLOSURE,
   formatMoney,
   isCurrencyCode,
   type CurrencyCode,
@@ -22,6 +21,7 @@ import {
   buildHumanModelTradeOff,
   buildLedgerRows,
   buildSavingsShareData,
+  formatPromoAlertForCurrency,
 } from "@/lib/reportPresentation";
 import { getSupabaseAdmin, type AuditReportRow } from "@/lib/supabaseAdmin";
 
@@ -193,11 +193,6 @@ async function SharedReportContent({ params }: PageProps) {
                   <span className="font-mono tabular-nums text-zinc-300">
                     {formatMoney(analysis.totalSavings * 12, currency)}/yr
                   </span>
-                  {currency !== "USD" && (
-                    <span className="font-mono tabular-nums text-zinc-500">
-                      ≈ {formatMoney(analysis.totalSavings, "USD")}/mo USD
-                    </span>
-                  )}
                 </div>
               </div>
 
@@ -240,10 +235,7 @@ async function SharedReportContent({ params }: PageProps) {
                   <span className="font-medium text-zinc-100">
                     Already well-optimized (&lt;{" "}
                     {formatMoney(ALREADY_EFFICIENT_THRESHOLD_USD, currency)}/mo
-                    list savings
-                    {currency !== "USD" &&
-                      ` · ≈ $${ALREADY_EFFICIENT_THRESHOLD_USD} USD`}
-                    ).
+                    list savings).
                   </span>{" "}
                   Only{" "}
                   <span className="font-mono tabular-nums text-zinc-200">
@@ -305,7 +297,8 @@ async function SharedReportContent({ params }: PageProps) {
             )}
 
             <p className="mt-4 border-t border-white/[0.07] pt-3 text-xs leading-relaxed text-zinc-500">
-              {FX_DISCLOSURE}
+              Provider billing is in USD; indicative FX rates checked
+              2026-12-18.
             </p>
           </div>
         </section>
@@ -466,7 +459,10 @@ async function SharedReportContent({ params }: PageProps) {
 
                           {modelMeta.promoAlert && (
                             <p className="border-l-2 border-amber-400/60 pl-2.5 text-xs leading-relaxed text-zinc-300">
-                              {modelMeta.promoAlert}
+                              {formatPromoAlertForCurrency(
+                                modelMeta.promoAlert,
+                                currency
+                              )}
                             </p>
                           )}
                         </div>
@@ -510,8 +506,8 @@ async function SharedReportContent({ params }: PageProps) {
               (not a promo coupon, no autopay).
             </li>
             <li>
-              <span className="text-zinc-200">FX disclaimer:</span>{" "}
-              {FX_DISCLOSURE}
+              <span className="text-zinc-200">FX note:</span> Provider billing
+              is in USD; indicative FX rates checked 2026-12-18.
             </li>
           </ul>
         </footer>

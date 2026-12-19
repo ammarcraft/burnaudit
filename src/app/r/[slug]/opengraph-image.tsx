@@ -1,5 +1,7 @@
+/* eslint-disable @next/next/no-img-element */
 import { ImageResponse } from "next/og";
 import { formatMoney, isCurrencyCode, type CurrencyCode } from "@/lib/currency";
+import { getOgLogoDataUri } from "@/lib/ogLogo";
 import { REPORT_SLUG_REGEX } from "@/lib/reportPresentation";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 
@@ -13,11 +15,71 @@ interface OgImageProps {
   params: Promise<{ slug: string }>;
 }
 
+function formatOgCurrency(usdAmount: number, currency: CurrencyCode): string {
+  const formatted = formatMoney(usdAmount, currency);
+  // Default next/og Latin font lacks the U+20B9 Rupee glyph; use "INR " prefix with en-IN grouping
+  if (currency === "INR") {
+    return formatted.replace("₹", "INR ");
+  }
+  return formatted;
+}
+
+function FallbackLogoMark() {
+  return (
+    <div
+      style={{
+        width: "44px",
+        height: "44px",
+        borderRadius: "10px",
+        backgroundColor: "#181B20",
+        border: "1px solid rgba(255,255,255,0.12)",
+        display: "flex",
+        alignItems: "flex-end",
+        justifyContent: "center",
+        padding: "9px",
+        marginRight: "16px",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          width: "6px",
+          height: "14px",
+          borderRadius: "3px",
+          backgroundColor: "#34D399",
+          marginRight: "4px",
+        }}
+      />
+      <div
+        style={{
+          display: "flex",
+          width: "6px",
+          height: "24px",
+          borderRadius: "3px",
+          backgroundColor: "#F59E0B",
+          marginRight: "4px",
+        }}
+      />
+      <div
+        style={{
+          display: "flex",
+          width: "6px",
+          height: "18px",
+          borderRadius: "3px",
+          backgroundColor: "#34D399",
+        }}
+      />
+    </div>
+  );
+}
+
 export default async function ReportOpenGraphImage({ params }: OgImageProps) {
   let hasReport = false;
   let currency: CurrencyCode = "USD";
   let baselineUsd = 0;
   let savingsUsd = 0;
+
+  const logoDataUriPromise = getOgLogoDataUri();
 
   try {
     const { slug } = await params;
@@ -55,8 +117,8 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
   let formattedSavings = "$0";
   let formattedBaseline = "$0";
   try {
-    formattedSavings = formatMoney(savingsUsd, currency);
-    formattedBaseline = formatMoney(baselineUsd, currency);
+    formattedSavings = formatOgCurrency(savingsUsd, currency);
+    formattedBaseline = formatOgCurrency(baselineUsd, currency);
   } catch (err) {
     console.error(
       "[opengraph-image] Currency formatting error:",
@@ -65,6 +127,7 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
     hasReport = false;
   }
 
+  const logoDataUri = await logoDataUriPromise;
   const pctSaved =
     baselineUsd > 0 ? Math.round((savingsUsd / baselineUsd) * 100) : 0;
   const savingsLabel = `${formattedSavings}/mo`;
@@ -95,51 +158,21 @@ export default async function ReportOpenGraphImage({ params }: OgImageProps) {
           }}
         >
           <div style={{ display: "flex", alignItems: "center" }}>
-            {/* Geometric Flexbox Flame-Bar Mark */}
-            <div
-              style={{
-                width: "44px",
-                height: "44px",
-                borderRadius: "10px",
-                backgroundColor: "#181B20",
-                border: "1px solid rgba(255,255,255,0.12)",
-                display: "flex",
-                alignItems: "flex-end",
-                justifyContent: "center",
-                padding: "9px",
-                marginRight: "16px",
-              }}
-            >
-              <div
+            {logoDataUri ? (
+              <img
+                src={logoDataUri}
+                width={44}
+                height={44}
                 style={{
-                  display: "flex",
-                  width: "6px",
-                  height: "14px",
-                  borderRadius: "3px",
-                  backgroundColor: "#34D399",
-                  marginRight: "4px",
+                  borderRadius: 10,
+                  objectFit: "contain",
+                  marginRight: 16,
                 }}
+                alt=""
               />
-              <div
-                style={{
-                  display: "flex",
-                  width: "6px",
-                  height: "24px",
-                  borderRadius: "3px",
-                  backgroundColor: "#F59E0B",
-                  marginRight: "4px",
-                }}
-              />
-              <div
-                style={{
-                  display: "flex",
-                  width: "6px",
-                  height: "18px",
-                  borderRadius: "3px",
-                  backgroundColor: "#34D399",
-                }}
-              />
-            </div>
+            ) : (
+              <FallbackLogoMark />
+            )}
 
             <div style={{ display: "flex", alignItems: "baseline" }}>
               <span

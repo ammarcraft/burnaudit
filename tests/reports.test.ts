@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { analyzeWorkload } from "@/lib/costEngine";
+import { formatMoney } from "@/lib/currency";
 import { IP_MAX_REQUESTS, resetIntakeRateLimiter } from "@/lib/rateLimit";
 
 const { mockSupabaseFrom, mockGetSupabaseAdmin, mockResendSend } = vi.hoisted(
@@ -213,5 +214,81 @@ describe("POST /api/reports", () => {
     expect(savedLead.email).toBe("founder@example.com");
     expect(savedLead.report_slug).toBe(json.slug);
     expect(savedLead.wants_meterline_followup).toBe(true);
+  });
+
+  it("stores currency: 'INR' and formats Resend email HTML strictly in INR (₹) without $ amounts", async () => {
+    process.env.RESEND_API_KEY = "re_test_key";
+    process.env.NEXT_PUBLIC_APP_URL = "https://burnaudit.vercel.app";
+
+    const insertedReports: Array<{ currency: string }> = [];
+    mockSupabaseFrom.mockImplementation((table: string) => ({
+      insert: vi.fn().mockImplementation((payload: { currency?: string }) => {
+        if (table === "audit_reports" && payload.currency) {
+          insertedReports.push({ currency: payload.currency });
+        }
+        return Promise.resolve({ error: null });
+      }),
+    }));
+    mockGetSupabaseAdmin.mockReturnValue({ from: mockSupabaseFrom });
+    mockResendSend.mockResolvedValue({
+      data: { id: "email_123" },
+      error: null,
+    });
+
+    const expectedAnalysis = analyzeWorkload({ lines: [validLine] });
+
+    const res = await POST(
+      makeReportRequest({
+        lines: [validLine],
+        currency: "INR",
+        email: "founder@example.com",
+        sendEmail: true,
+        wantsMeterlineFollowup: false,
+      })
+    );
+
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as { emailStatus: string; url: string };
+    expect(json.emailStatus).toBe("sent");
+    expect(insertedReports).toEqual([{ currency: "INR" }]);
+
+    expect(mockResendSend).toHaveBeenCalledTimes(1);
+    const sentArgs = mockResendSend.mock.calls[0]?.[0] as {
+      subject: string;
+      html: string;
+    };
+
+    const expectedSavingsInr = formatMoney(expectedAnalysis.totalSavings, "INR");
+    const expectedAnnualInr = formatMoney(
+      expectedAnalysis.totalSavings * 12,
+      "INR"
+    );
+    const expectedBaselineInr = formatMoney(
+      expectedAnalysis.baselineMonthlyCost,
+      "INR"
+    );
+    const expectedOptimizedInr = formatMoney(
+      expectedAnalysis.optimisedListMonthlyCost,
+      "INR"
+    );
+    const expectedMeterlineInr = formatMoney(
+      expectedAnalysis.finalMonthlyCost,
+      "INR"
+    );
+
+    expect(sentArgs.subject).toContain(expectedSavingsInr);
+    expect(sentArgs.subject).not.toContain("$");
+
+    expect(sentArgs.html).toContain(`${expectedSavingsInr}/mo`);
+    expect(sentArgs.html).toContain(`${expectedAnnualInr}/yr`);
+    expect(sentArgs.html).toContain(expectedBaselineInr);
+    expect(sentArgs.html).toContain(expectedOptimizedInr);
+    expect(sentArgs.html).toContain(expectedMeterlineInr);
+    expect(sentArgs.html).toContain("₹");
+    expect(sentArgs.html).not.toContain("$");
+    expect(sentArgs.html).toContain(
+      "Provider billing is in USD; indicative FX rates checked 2026-12-18."
+    );
+    expect(sentArgs.html).toContain("color:#34D399");
   });
 });

@@ -53,10 +53,6 @@ function buildReportEmailHtml(params: {
   wantsMeterlineFollowup: boolean;
 }): string {
   const { reportUrl, currency, analysis, wantsMeterlineFollowup } = params;
-  const usdSuffix = (usd: number) =>
-    currency !== "USD"
-      ? ` <span style="color:#71717a;">(≈ ${escapeHtml(formatMoney(usd, "USD"))} USD)</span>`
-      : "";
 
   const baseline = escapeHtml(
     formatMoney(analysis.baselineMonthlyCost, currency)
@@ -66,6 +62,9 @@ function buildReportEmailHtml(params: {
   );
   const meterline = escapeHtml(formatMoney(analysis.finalMonthlyCost, currency));
   const savings = escapeHtml(formatMoney(analysis.totalSavings, currency));
+  const annualSavings = escapeHtml(
+    formatMoney(analysis.totalSavings * 12, currency)
+  );
 
   return `
 <!DOCTYPE html>
@@ -73,30 +72,34 @@ function buildReportEmailHtml(params: {
   <body style="margin:0;padding:24px;background-color:#0b0c0e;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
     <div style="max-width:600px;margin:0 auto;background-color:#121417;border:1px solid #27272a;border-radius:8px;padding:24px;">
       <div style="font-size:16px;font-weight:600;color:#ffffff;">BurnAudit <span style="font-weight:400;color:#71717a;font-size:13px;">by Meterline</span></div>
-      <p style="margin:8px 0 20px;font-size:13px;color:#a1a1aa;">Your deterministic LLM API cost audit snapshot is ready.</p>
+      <p style="margin:8px 0 20px;font-size:13px;color:#a1a1aa;">Your deterministic LLM API cost audit snapshot (${escapeHtml(currency)}) is ready.</p>
 
       <div style="background-color:#181b20;border:1px solid #27272a;border-radius:6px;padding:16px;margin-bottom:16px;">
         <div style="font-size:12px;color:#a1a1aa;">Estimated monthly savings</div>
-        <div style="font-size:28px;font-weight:600;color:#34d399;font-family:ui-monospace,SFMono-Regular,monospace;margin-top:4px;">${savings}/mo${usdSuffix(analysis.totalSavings)}</div>
+        <div style="font-size:28px;font-weight:600;color:#34d399;font-family:ui-monospace,SFMono-Regular,monospace;margin-top:4px;">${savings}/mo</div>
+        <div style="font-size:12px;color:#d4d4d8;font-family:ui-monospace,SFMono-Regular,monospace;margin-top:4px;">${annualSavings}/yr annual estimate</div>
       </div>
 
       <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;">
         <tr>
           <td style="padding:8px 0;border-bottom:1px solid #27272a;color:#a1a1aa;">Baseline monthly spend</td>
-          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#f4f4f5;">${baseline}${usdSuffix(analysis.baselineMonthlyCost)}</td>
+          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#f4f4f5;">${baseline}</td>
         </tr>
         <tr>
           <td style="padding:8px 0;border-bottom:1px solid #27272a;color:#a1a1aa;">Optimized list spend</td>
-          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#f4f4f5;">${optimizedList}${usdSuffix(analysis.optimisedListMonthlyCost)}</td>
+          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#f4f4f5;">${optimizedList}</td>
         </tr>
         <tr>
           <td style="padding:8px 0;border-bottom:1px solid #27272a;color:#a1a1aa;">With Meterline (-20% assumed)</td>
-          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#34d399;">${meterline}${usdSuffix(analysis.finalMonthlyCost)}</td>
+          <td style="padding:8px 0;border-bottom:1px solid #27272a;text-align:right;font-family:ui-monospace,SFMono-Regular,monospace;color:#34d399;">${meterline}</td>
         </tr>
       </table>
 
-      <p style="margin:0 0 16px;font-size:12px;line-height:1.5;color:#a1a1aa;">
+      <p style="margin:0 0 12px;font-size:12px;line-height:1.5;color:#a1a1aa;">
         <strong>Caveat:</strong> Assumed committed-capacity pricing — not a promo coupon, no autopay. Figures are estimates for pay-as-you-go metered API billing; run your own quality evals before downgrading models.
+      </p>
+      <p style="margin:0 0 16px;font-size:11px;color:#71717a;">
+        Provider billing is in USD; indicative FX rates checked 2026-12-18.
       </p>
       ${
         wantsMeterlineFollowup

@@ -52,6 +52,7 @@ import {
   buildHumanModelTradeOff,
   buildLedgerRows,
   buildSavingsShareData,
+  formatPromoAlertForCurrency,
   type SavingsShareDatum,
 } from "@/lib/reportPresentation";
 import {
@@ -1657,7 +1658,10 @@ export default function BurnAuditApp() {
 
                               {modelMeta.promoAlert && (
                                 <p className="border-l-2 border-amber-400/60 pl-2.5 text-xs leading-relaxed text-zinc-300">
-                                  {modelMeta.promoAlert}
+                                  {formatPromoAlertForCurrency(
+                                    modelMeta.promoAlert,
+                                    currency
+                                  )}
                                 </p>
                               )}
                             </div>
@@ -1811,6 +1815,34 @@ export default function BurnAuditApp() {
 
             {!shareResult ? (
               <form onSubmit={handleShareSubmit} className="mt-4 space-y-4">
+                {analysis && (
+                  <div className="rounded-md border border-white/[0.07] bg-[#181B20] p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-400">
+                        Estimated savings ({currency})
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                        {formatMoney(analysis.totalSavings, currency)}/mo
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-zinc-400">
+                      <span>With Meterline (-20% capacity)</span>
+                      <span className="font-mono tabular-nums text-zinc-200">
+                        {formatMoney(analysis.finalMonthlyCost, currency)}/mo
+                      </span>
+                    </div>
+                    {analysis.showMeterlineCta && (
+                      <div className="mt-1.5 border-t border-white/[0.07] pt-1.5 text-[11px] text-zinc-400">
+                        Exceeds{" "}
+                        <span className="font-mono tabular-nums text-zinc-200">
+                          {formatMoney(METERLINE_CTA_THRESHOLD_USD, currency)}
+                        </span>
+                        /mo high-impact threshold.
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <label className="block space-y-1.5">
                   <span className="text-xs font-medium text-zinc-300">
                     Email me this report link — optional
@@ -1843,6 +1875,9 @@ export default function BurnAuditApp() {
                   Estimates — run your own quality evals before downgrading.
                   Meterline -20% reflects assumed committed-capacity pricing (not
                   a promo coupon, no autopay).
+                  {currency !== "USD"
+                    ? " Provider billing is in USD; indicative FX rates checked 2026-12-18."
+                    : ""}
                 </p>
 
                 {shareError && (

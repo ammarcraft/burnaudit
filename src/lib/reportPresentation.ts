@@ -220,3 +220,15 @@ export function buildSavingsShareData(
     };
   });
 }
+
+export function formatPromoAlertForCurrency(
+  promoAlert: string,
+  currency: CurrencyCode
+): string {
+  if (currency === "USD") {
+    return promoAlert;
+  }
+  return promoAlert.replace(/\$(\d+(?:\.\d+)?)/g, (_match, amount: string) =>
+    formatMoney(Number(amount), currency, { isUnitPrice: true })
+  );
+}

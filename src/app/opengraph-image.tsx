@@ -1,4 +1,6 @@
+/* eslint-disable @next/next/no-img-element */
 import { ImageResponse } from "next/og";
+import { getOgLogoDataUri } from "@/lib/ogLogo";
 
 export const size = {
   width: 1200,
@@ -6,7 +8,58 @@ export const size = {
 };
 export const contentType = "image/png";
 
-export default function DefaultOpenGraphImage() {
+function FallbackLogoMark() {
+  return (
+    <div
+      style={{
+        width: "44px",
+        height: "44px",
+        borderRadius: "10px",
+        backgroundColor: "#181B20",
+        border: "1px solid rgba(255,255,255,0.12)",
+        display: "flex",
+        alignItems: "flex-end",
+        justifyContent: "center",
+        padding: "9px",
+        marginRight: "16px",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          width: "6px",
+          height: "14px",
+          borderRadius: "3px",
+          backgroundColor: "#34D399",
+          marginRight: "4px",
+        }}
+      />
+      <div
+        style={{
+          display: "flex",
+          width: "6px",
+          height: "24px",
+          borderRadius: "3px",
+          backgroundColor: "#F59E0B",
+          marginRight: "4px",
+        }}
+      />
+      <div
+        style={{
+          display: "flex",
+          width: "6px",
+          height: "18px",
+          borderRadius: "3px",
+          backgroundColor: "#34D399",
+        }}
+      />
+    </div>
+  );
+}
+
+export default async function DefaultOpenGraphImage() {
+  const logoDataUri = await getOgLogoDataUri();
+
   return new ImageResponse(
     (
       <div
@@ -23,47 +76,17 @@ export default function DefaultOpenGraphImage() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center" }}>
-          <div
-            style={{
-              width: "44px",
-              height: "44px",
-              borderRadius: "10px",
-              backgroundColor: "#181B20",
-              border: "1px solid rgba(255,255,255,0.12)",
-              display: "flex",
-              alignItems: "flex-end",
-              justifyContent: "center",
-              padding: "9px",
-              marginRight: "16px",
-            }}
-          >
-            <div
-              style={{
-                width: "6px",
-                height: "14px",
-                borderRadius: "3px",
-                backgroundColor: "#34D399",
-                marginRight: "4px",
-              }}
+          {logoDataUri ? (
+            <img
+              src={logoDataUri}
+              width={44}
+              height={44}
+              style={{ borderRadius: 10, objectFit: "contain", marginRight: 16 }}
+              alt=""
             />
-            <div
-              style={{
-                width: "6px",
-                height: "24px",
-                borderRadius: "3px",
-                backgroundColor: "#F59E0B",
-                marginRight: "4px",
-              }}
-            />
-            <div
-              style={{
-                width: "6px",
-                height: "18px",
-                borderRadius: "3px",
-                backgroundColor: "#34D399",
-              }}
-            />
-          </div>
+          ) : (
+            <FallbackLogoMark />
+          )}
 
           <div style={{ display: "flex", alignItems: "baseline" }}>
             <span
@@ -92,13 +115,34 @@ export default function DefaultOpenGraphImage() {
             padding: "44px",
           }}
         >
-          <div style={{ fontSize: "52px", fontWeight: 700, color: "#FFFFFF" }}>
+          <div
+            style={{
+              display: "flex",
+              fontSize: "52px",
+              fontWeight: 700,
+              color: "#FFFFFF",
+            }}
+          >
             Deterministic LLM API Cost Audit
           </div>
-          <div style={{ fontSize: "24px", color: "#34D399", marginTop: "18px" }}>
+          <div
+            style={{
+              display: "flex",
+              fontSize: "24px",
+              color: "#34D399",
+              marginTop: "18px",
+            }}
+          >
             Model right-sizing · Prompt caching · Batching · 60/40 Routing
           </div>
-          <div style={{ fontSize: "20px", color: "#A1A1AA", marginTop: "14px" }}>
+          <div
+            style={{
+              display: "flex",
+              fontSize: "20px",
+              color: "#A1A1AA",
+              marginTop: "14px",
+            }}
+          >
             23 verified models across 6 providers with non-double-counting math.
           </div>
         </div>
