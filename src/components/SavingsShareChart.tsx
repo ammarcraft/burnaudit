@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import {
   Bar,
   BarChart,
@@ -21,10 +22,62 @@ interface SavingsShareChartProps {
   currency: CurrencyCode;
 }
 
+const MOBILE_TICKS = [0, 50, 100];
+const DESKTOP_TICKS = [0, 25, 50, 75, 100];
+
+function subscribeSmBreakpoint(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mq = window.matchMedia("(min-width: 640px)");
+  mq.addEventListener("change", onStoreChange);
+  return () => mq.removeEventListener("change", onStoreChange);
+}
+
+function getIsDesktopSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia("(min-width: 640px)").matches;
+}
+
+function renderBarShape(props: BarShapeProps) {
+  const x = Number(props.x ?? 0);
+  const y = Number(props.y ?? 0);
+  const width = Math.max(0, Number(props.width ?? 0));
+  const height = Math.max(0, Number(props.height ?? 0));
+  const payload = props.payload as
+    | { savingsUsd?: number; fill?: string }
+    | undefined;
+
+  if (width <= 0 || height <= 0 || (payload?.savingsUsd ?? 0) <= 0) {
+    return <g />;
+  }
+
+  const r = Math.min(3, width / 2, height / 2);
+  const fill =
+    props.fill && props.fill !== "transparent"
+      ? props.fill
+      : payload?.fill ?? "#34D399";
+
+  return (
+    <path
+      d={`M${x},${y} H${x + width - r} Q${x + width},${y} ${x + width},${y + r} V${y + height - r} Q${x + width},${y + height} ${x + width - r},${y + height} H${x} Z`}
+      fill={fill}
+    />
+  );
+}
+
 export default function SavingsShareChart({
   data,
   currency,
 }: SavingsShareChartProps) {
+  const isDesktop = useSyncExternalStore(
+    subscribeSmBreakpoint,
+    getIsDesktopSnapshot,
+    () => true
+  );
+
   const rows = data.map((entry) => {
     const pctText = formatSharePctLabel(entry);
     const amountText = formatMoney(entry.savingsUsd, currency);
@@ -37,7 +90,7 @@ export default function SavingsShareChart({
   });
 
   const maxReadoutChars = Math.max(...rows.map((r) => r.readout.length), 8);
-  const rightMargin = Math.max(88, Math.ceil(maxReadoutChars * 7.2) + 10);
+  const rightMargin = Math.max(100, Math.ceil(maxReadoutChars * 7.4) + 20);
 
   return (
     <div className="h-48 w-full min-w-0">
@@ -50,8 +103,8 @@ export default function SavingsShareChart({
           <XAxis
             type="number"
             domain={[0, 100]}
-            ticks={[0, 25, 50, 75, 100]}
-            interval="preserveStartEnd"
+            ticks={isDesktop ? DESKTOP_TICKS : MOBILE_TICKS}
+            interval={0}
             height={26}
             stroke="#71717a"
             fontSize={11}
@@ -82,7 +135,8 @@ export default function SavingsShareChart({
                 | (SavingsShareDatum & { pctText?: string })
                 | undefined;
               const pctLabel =
-                payload?.pctText ?? (payload ? formatSharePctLabel(payload) : "0%");
+                payload?.pctText ??
+                (payload ? formatSharePctLabel(payload) : "0%");
               const amt = payload?.savingsUsd ?? 0;
               return [`${formatMoney(amt, currency)}/mo (${pctLabel})`, "Savings"];
             }}
@@ -90,14 +144,15 @@ export default function SavingsShareChart({
           <Bar
             dataKey="sharePct"
             barSize={14}
-            radius={[0, 3, 3, 0]}
             isAnimationActive={false}
+            shape={renderBarShape}
             background={(props: BarShapeProps) => {
               const trackX = Number(props.x ?? 0);
               const trackY = Number(props.y ?? 0);
               const trackW = Math.max(0, Number(props.width ?? 0));
               const trackH = Math.max(0, Number(props.height ?? 0));
-              const row = rows[props.index];
+              const rowIndex = props.originalDataIndex ?? props.index;
+              const row = rows[rowIndex];
 
               return (
                 <g>
