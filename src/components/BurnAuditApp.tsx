@@ -1,9 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useMemo, useState, useSyncExternalStore } from "react";
 import {
-  AlertCircle,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
   Check,
   ChevronDown,
   ChevronRight,
@@ -12,17 +18,7 @@ import {
   Plus,
   Share2,
   Trash2,
-  X,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import {
   ALREADY_EFFICIENT_THRESHOLD_USD,
   AMORTIZED_CACHE_WRITE_REQUESTS,
@@ -53,7 +49,6 @@ import {
   buildLedgerRows,
   buildSavingsShareData,
   formatPromoAlertForCurrency,
-  type SavingsShareDatum,
 } from "@/lib/reportPresentation";
 import {
   QUALITY_REQUIREMENTS,
@@ -61,6 +56,30 @@ import {
   WorkloadSchema,
   type WorkloadLine,
 } from "@/lib/schema";
+
+const SavingsShareChart = dynamic(() => import("./SavingsShareChart"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-44 w-full items-center justify-center rounded border border-white/[0.05] bg-[#181B20]/40 text-xs text-zinc-500">
+      Loading breakdown...
+    </div>
+  ),
+});
+
+const PlainEnglishIntakePanel = dynamic(
+  () => import("./PlainEnglishIntakePanel"),
+  {
+    loading: () => (
+      <div className="p-4 text-xs text-zinc-400 sm:p-5">
+        Loading plain-English intake...
+      </div>
+    ),
+  }
+);
+
+const ShareReportModal = dynamic(() => import("./ShareReportModal"), {
+  ssr: false,
+});
 
 interface EditableWorkloadRow extends WorkloadLine {
   id: string;
@@ -190,21 +209,6 @@ const PRESETS: readonly PresetDefinition[] = [
   },
 ];
 
-const INTAKE_EXAMPLES: readonly { label: string; text: string }[] = [
-  {
-    label: "SaaS Support + Triage",
-    text: "We handle 220k support RAG queries/month on gpt-6.3-astra (~2,200 input tokens with a 75% shared KB/system prompt, ~400 output tokens), plus 300k ticket classification calls/month on claude-sonnet-5-5 (~900 in, ~120 out). Quality just needs to be good enough, and ~60% of classification jobs can run in async batch.",
-  },
-  {
-    label: "AI Coding Copilot",
-    text: "Our engineering team sends 85k code generation requests/month to claude-opus-5-5 (3,500 input, 900 output tokens, must stay frontier, 65% repeated repo context) and 120k PR diff summaries/month to gpt-6.2-sol (2,000 in, 350 out, good enough, 50% batchable).",
-  },
-  {
-    label: "Multi-step Research Agent",
-    text: "We run an internal agentic workflow doing 95k multi-step tool calls/month on gemini-4-carbon (~4,500 input tokens, ~700 output tokens). Repeated tool definitions are ~55% of input tokens, latency matters so only 10% is batchable.",
-  },
-];
-
 let rowCounter = 0;
 function nextRowId(): string {
   rowCounter += 1;
@@ -265,6 +269,15 @@ const DEFAULT_PERSISTED_STATE: PersistedWorkloadState = {
   activePresetId: PRESETS[0].id,
   description: "",
 };
+
+const DEFAULT_WORKLOAD_LINES: WorkloadLine[] = PRESETS[0].lines.map((line) => ({
+  ...line,
+  inferredFields: [...line.inferredFields],
+}));
+
+const DEFAULT_WORKLOAD_ANALYSIS: WorkloadAnalysisResult = analyzeWorkload({
+  lines: DEFAULT_WORKLOAD_LINES,
+});
 
 let cachedWorkloadRaw: string | null = null;
 let cachedWorkloadState: PersistedWorkloadState = DEFAULT_PERSISTED_STATE;
@@ -379,17 +392,7 @@ function persistCurrency(next: CurrencyCode): void {
   }
 }
 
-const emptySubscribe = () => () => {};
-function useHasMounted(): boolean {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
-}
-
 export default function BurnAuditApp() {
-  const hasMounted = useHasMounted();
   const currency = useSyncExternalStore(
     subscribeCurrency,
     getClientCurrencySnapshot,
@@ -406,34 +409,36 @@ export default function BurnAuditApp() {
     () => new Set([0])
   );
   const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
-
-  // Plain-English Intake state
-  const [intakeLoading, setIntakeLoading] = useState(false);
-  const [intakeError, setIntakeError] = useState<{
-    status?: number;
-    message: string;
-  } | null>(null);
+  const [chartVisible, setChartVisible] = useState(false);
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Export / Share modal state
   const [shareOpen, setShareOpen] = useState(false);
   const [shareModalMode, setShareModalMode] = useState<
     "share" | "price_drop" | "meterline"
   >("share");
-  const [shareEmail, setShareEmail] = useState("");
-  const [shareCompanyName, setShareCompanyName] = useState("");
-  const [shareRole, setShareRole] = useState("");
-  const [shareSpendBand, setShareSpendBand] = useState("");
-  const [wantsMeterlineFollowup, setWantsMeterlineFollowup] = useState(false);
-  const [wantsPriceDropAlert, setWantsPriceDropAlert] = useState(false);
-  const [shareLoading, setShareLoading] = useState(false);
-  const [shareError, setShareError] = useState<string | null>(null);
-  const [shareResult, setShareResult] = useState<{
-    slug: string;
-    url: string;
-    emailStatus: string;
-    emailNote: string;
-  } | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    if (chartVisible) {
+      return;
+    }
+    const target = chartContainerRef.current;
+    if (!target || typeof IntersectionObserver === "undefined") {
+      const id = window.requestAnimationFrame(() => setChartVisible(true));
+      return () => window.cancelAnimationFrame(id);
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setChartVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "160px" }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [chartVisible]);
 
   function setActiveTab(nextTab: "manual" | "intake") {
     writeWorkloadState({ ...persisted, activeTab: nextTab });
@@ -443,21 +448,42 @@ export default function BurnAuditApp() {
     writeWorkloadState({ ...persisted, description: nextDescription });
   }
 
-  const validationResult = useMemo(() => {
+  const { validLines, validationErrorMessage } = useMemo(() => {
+    if (rows === DEFAULT_PERSISTED_STATE.rows) {
+      return {
+        validLines: DEFAULT_WORKLOAD_LINES,
+        validationErrorMessage: null,
+      };
+    }
     const cleanLines = rows.map((row) => {
       const { id, ...line } = row;
       void id;
       return line;
     });
-    return WorkloadSchema.safeParse({ lines: cleanLines });
+    const parsed = WorkloadSchema.safeParse({ lines: cleanLines });
+    if (!parsed.success) {
+      return {
+        validLines: null,
+        validationErrorMessage:
+          parsed.error.issues[0]?.message ??
+          "Fix invalid numeric values (requests must be > 0).",
+      };
+    }
+    return {
+      validLines: parsed.data.lines,
+      validationErrorMessage: null,
+    };
   }, [rows]);
 
   const analysis: WorkloadAnalysisResult | null = useMemo(() => {
-    if (!validationResult.success) {
+    if (!validLines) {
       return null;
     }
-    return analyzeWorkload(validationResult.data);
-  }, [validationResult]);
+    if (rows === DEFAULT_PERSISTED_STATE.rows) {
+      return DEFAULT_WORKLOAD_ANALYSIS;
+    }
+    return analyzeWorkload({ lines: validLines });
+  }, [rows, validLines]);
 
   const savingsShareData = useMemo(
     () => (analysis ? buildSavingsShareData(analysis) : []),
@@ -578,156 +604,33 @@ export default function BurnAuditApp() {
     setExpandedIndices(new Set([0]));
   }
 
-  async function handleIntakeSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    setIntakeError(null);
-    setIntakeLoading(true);
-
-    try {
-      const response = await fetch("/api/intake", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description }),
-      });
-
-      const data = (await response.json()) as {
-        lines?: WorkloadLine[];
-        error?: string;
-      };
-
-      if (!response.ok) {
-        setIntakeError({
-          status: response.status,
-          message:
-            data.error ??
-            `Intake failed with HTTP ${response.status}. Try editing manually.`,
-        });
-        return;
-      }
-
-      if (!data.lines || data.lines.length === 0) {
-        setIntakeError({
-          status: 422,
-          message: "No workload lines were returned. Try adding more detail.",
-        });
-        return;
-      }
-
-      const parsedRows = toEditableRows(data.lines);
-      const totalInferred = data.lines.reduce(
-        (acc, line) => acc + line.inferredFields.length,
-        0
-      );
-      writeWorkloadState({
-        ...persisted,
-        rows: parsedRows,
-        activePresetId: null,
-        activeTab: "manual",
-      });
-      setExpandedIndices(new Set([0]));
-      setIntakeNotice(
-        `Parsed ${data.lines.length} workload line${
-          data.lines.length > 1 ? "s" : ""
-        }.${
-          totalInferred > 0
-            ? ` ${totalInferred} estimated field${
-                totalInferred > 1 ? "s are" : " is"
-              } marked for review below.`
-            : ""
-        }`
-      );
-    } catch {
-      setIntakeError({
-        message:
-          "Network error reaching /api/intake. Check your connection or use Manual workload.",
-      });
-    } finally {
-      setIntakeLoading(false);
-    }
+  function handleParsedIntakeLines(lines: WorkloadLine[]) {
+    const parsedRows = toEditableRows(lines);
+    const totalInferred = lines.reduce(
+      (acc, line) => acc + line.inferredFields.length,
+      0
+    );
+    writeWorkloadState({
+      ...persisted,
+      rows: parsedRows,
+      activePresetId: null,
+      activeTab: "manual",
+    });
+    setExpandedIndices(new Set([0]));
+    setIntakeNotice(
+      `Parsed ${lines.length} workload line${lines.length > 1 ? "s" : ""}.${
+        totalInferred > 0
+          ? ` ${totalInferred} estimated field${
+              totalInferred > 1 ? "s are" : " is"
+            } marked for review below.`
+          : ""
+      }`
+    );
   }
 
   function openShareModal(mode: "share" | "price_drop" | "meterline" = "share") {
-    setShareError(null);
-    setShareResult(null);
-    setCopiedLink(false);
     setShareModalMode(mode);
-    setWantsMeterlineFollowup(mode === "meterline");
-    setWantsPriceDropAlert(mode === "price_drop");
     setShareOpen(true);
-  }
-
-  async function handleShareSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!validationResult.success) {
-      setShareError("Fix invalid workload inputs before saving.");
-      return;
-    }
-
-    const trimmedEmail = shareEmail.trim();
-    if ((wantsMeterlineFollowup || wantsPriceDropAlert) && !trimmedEmail) {
-      setShareError(
-        "Enter an email address to receive price-drop alerts or Meterline follow-up."
-      );
-      return;
-    }
-
-    setShareLoading(true);
-    setShareError(null);
-    setCopiedLink(false);
-
-    try {
-      const response = await fetch("/api/reports", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lines: validationResult.data.lines,
-          currency,
-          email: trimmedEmail || undefined,
-          companyName: shareCompanyName.trim() || undefined,
-          role: shareRole.trim() || undefined,
-          monthlySpendBand: shareSpendBand || undefined,
-          sendEmail: Boolean(trimmedEmail),
-          wantsMeterlineFollowup,
-          wantsPriceDropAlert,
-        }),
-      });
-
-      const data = (await response.json()) as {
-        slug?: string;
-        url?: string;
-        emailStatus?: string;
-        emailNote?: string;
-        error?: string;
-      };
-
-      if (!response.ok || !data.slug || !data.url) {
-        setShareError(
-          data.error ?? `Failed to save report (HTTP ${response.status}).`
-        );
-        return;
-      }
-
-      setShareResult({
-        slug: data.slug,
-        url: data.url,
-        emailStatus: data.emailStatus ?? "skipped",
-        emailNote: data.emailNote ?? "",
-      });
-    } catch {
-      setShareError("Network error while saving report. Please try again.");
-    } finally {
-      setShareLoading(false);
-    }
-  }
-
-  async function handleCopyShareUrl(url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
-      setCopiedLink(false);
-    }
   }
 
   const savingsPct =
@@ -804,14 +707,17 @@ export default function BurnAuditApp() {
           {/* LEFT (7 cols): Underlined Tabs + Presets + Flat Divider-Separated Rows */}
           <div className="min-w-0 rounded-lg border border-white/[0.07] bg-[#121417] lg:col-span-7">
             {/* Simple Underlined Tab Bar */}
-            <div className="flex items-center justify-between border-b border-white/[0.07] px-4 sm:px-5">
-              <div className="flex items-center gap-6" role="tablist">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-4 sm:flex-nowrap sm:px-5">
+              <div
+                className="flex items-center gap-4 sm:gap-6"
+                role="tablist"
+              >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeTab === "manual"}
                   onClick={() => setActiveTab("manual")}
-                  className={`-mb-px border-b-2 py-3 text-sm font-medium transition-colors ${
+                  className={`-mb-px whitespace-nowrap border-b-2 py-3 text-sm font-medium transition-colors ${
                     activeTab === "manual"
                       ? "border-white text-white"
                       : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -824,7 +730,7 @@ export default function BurnAuditApp() {
                   role="tab"
                   aria-selected={activeTab === "intake"}
                   onClick={() => setActiveTab("intake")}
-                  className={`-mb-px border-b-2 py-3 text-sm font-medium transition-colors ${
+                  className={`-mb-px whitespace-nowrap border-b-2 py-3 text-sm font-medium transition-colors ${
                     activeTab === "intake"
                       ? "border-white text-white"
                       : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -834,18 +740,23 @@ export default function BurnAuditApp() {
                 </button>
               </div>
 
-              <span className="font-mono text-xs tabular-nums text-zinc-500">
+              <span className="hidden whitespace-nowrap font-mono text-xs tabular-nums text-zinc-500 sm:ml-auto sm:inline">
                 {rows.length} {rows.length === 1 ? "line" : "lines"}
               </span>
             </div>
 
             {activeTab === "manual" ? (
               <div>
-                {/* Clean Pill Presets on One Row */}
+                {/* Clean Pill Presets */}
                 <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
-                  <span className="mr-1 text-xs font-medium text-zinc-500">
-                    Presets:
-                  </span>
+                  <div className="flex w-full items-center justify-between sm:w-auto">
+                    <span className="mr-1 text-xs font-medium text-zinc-500">
+                      Presets:
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-zinc-500 sm:hidden">
+                      {rows.length} {rows.length === 1 ? "line" : "lines"}
+                    </span>
+                  </div>
                   {PRESETS.map((preset) => {
                     const isSelected = activePresetId === preset.id;
                     return (
@@ -887,21 +798,23 @@ export default function BurnAuditApp() {
                       (m) => m.provider === row.provider
                     );
                     const modelMeta = MODELS_BY_ID.get(row.modelId);
-                    const lineBaselineUsd = modelMeta
-                      ? calculateBaselineMonthlyCost(modelMeta, row)
-                      : 0;
+                    const lineBaselineUsd =
+                      analysis?.lines[index]?.baselineMonthlyCost ??
+                      (modelMeta
+                        ? calculateBaselineMonthlyCost(modelMeta, row)
+                        : 0);
                     const isInferred = (field: string) =>
                       row.inferredFields.includes(field);
 
                     return (
                       <div key={row.id}>
-                        {/* Strict Single-Line Summary Row on sm+ */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-[#181B20]/60 sm:flex-nowrap sm:gap-3 sm:px-5">
+                        {/* 2-row stack on <sm (zero overlap on 360-390px); single row on sm+ */}
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-4 py-3 transition-colors hover:bg-[#181B20]/60 sm:flex sm:items-center sm:gap-3 sm:px-5">
                           <button
                             type="button"
                             aria-expanded={isExpanded}
                             onClick={() => toggleRowExpanded(index)}
-                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                            className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 text-left sm:flex-initial sm:gap-2.5"
                           >
                             {isExpanded ? (
                               <ChevronDown className="h-4 w-4 shrink-0 text-zinc-500" />
@@ -922,23 +835,9 @@ export default function BurnAuditApp() {
                               {formatCompactCount(row.avgInputTokens)}/
                               {formatCompactCount(row.avgOutputTokens)}
                             </span>
-                            <span className="shrink-0 whitespace-nowrap rounded bg-[#181B20] px-2 py-0.5 text-xs text-zinc-300">
-                              {COMPACT_TASK_LABELS[row.taskType]}
-                            </span>
-                            {row.inferredFields.length > 0 && (
-                              <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-amber-300/90">
-                                {row.inferredFields.length} est.
-                              </span>
-                            )}
                           </button>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span className="mr-1.5 whitespace-nowrap font-mono text-sm font-medium tabular-nums text-zinc-100">
-                              {formatMoney(lineBaselineUsd, currency)}
-                              <span className="font-sans text-xs font-normal text-zinc-500">
-                                /mo
-                              </span>
-                            </span>
+                          <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-self-end gap-1 sm:order-4">
                             <button
                               type="button"
                               onClick={() => duplicateRow(row)}
@@ -959,6 +858,24 @@ export default function BurnAuditApp() {
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
+
+                          <div className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-2 pl-6 sm:order-2 sm:mr-auto sm:flex-nowrap sm:pl-0">
+                            <span className="shrink-0 whitespace-nowrap rounded bg-[#181B20] px-2 py-0.5 text-xs text-zinc-300">
+                              {COMPACT_TASK_LABELS[row.taskType]}
+                            </span>
+                            {row.inferredFields.length > 0 && (
+                              <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-amber-300/90">
+                                {row.inferredFields.length} est.
+                              </span>
+                            )}
+                          </div>
+
+                          <span className="col-start-2 row-start-2 justify-self-end whitespace-nowrap shrink-0 font-mono text-sm font-medium tabular-nums text-zinc-100 sm:order-3 sm:mr-1">
+                            {formatMoney(lineBaselineUsd, currency)}
+                            <span className="font-sans text-xs font-normal text-zinc-500">
+                              /mo
+                            </span>
+                          </span>
                         </div>
 
                         {/* Expanded Row Editor */}
@@ -1250,112 +1167,20 @@ export default function BurnAuditApp() {
                     <Plus className="h-3.5 w-3.5 text-emerald-400" />
                     Add workload line
                   </button>
-                  {!validationResult.success && (
+                  {validationErrorMessage && (
                     <span className="text-xs text-rose-400">
-                      {validationResult.error.issues[0]?.message ??
-                        "Fix invalid numeric values (requests must be > 0)."}
+                      {validationErrorMessage}
                     </span>
                   )}
                 </div>
               </div>
             ) : (
-              /* Plain-English Intake Tab */
-              <form
-                onSubmit={handleIntakeSubmit}
-                className="space-y-4 p-4 sm:p-5"
-              >
-                <div className="space-y-2">
-                  <label
-                    htmlFor="intake-description"
-                    className="block text-sm font-medium text-zinc-100"
-                  >
-                    Describe your LLM workloads in plain English
-                  </label>
-                  <p className="text-xs text-zinc-400">
-                    Mention providers or models, monthly request volume, average
-                    token counts, task type, and caching/batch flexibility.
-                    Estimated fields will be flagged for review.
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-xs text-zinc-500">Examples:</span>
-                    {INTAKE_EXAMPLES.map((example) => (
-                      <button
-                        key={example.label}
-                        type="button"
-                        onClick={() => {
-                          setDescription(example.text);
-                          setIntakeError(null);
-                        }}
-                        className="rounded-full border border-white/[0.08] bg-[#181B20] px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-white/[0.2] hover:text-white"
-                      >
-                        {example.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <textarea
-                    id="intake-description"
-                    rows={5}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Example: We run 250k support RAG queries/month on gpt-6.3-astra (~2,000 input tokens with 75% shared prefix, ~400 output tokens), quality just needs to be good enough, and 40% can run async batch."
-                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] p-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
-                  />
-                  <div className="flex items-center justify-between text-xs text-zinc-500">
-                    <span className="font-mono tabular-nums">
-                      {description.trim().length} / 2,000 chars (min 15)
-                    </span>
-                    {description.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setDescription("")}
-                        className="text-zinc-400 hover:text-zinc-200"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {intakeError && (
-                  <div className="flex flex-col gap-2.5 rounded-md border border-rose-500/30 bg-[#181B20] p-3 text-xs text-rose-200 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-start gap-2">
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                      <span>
-                        {intakeError.status
-                          ? `HTTP ${intakeError.status}: `
-                          : ""}
-                        {intakeError.message}
-                      </span>
-                    </div>
-                    {intakeError.status === 503 && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("manual")}
-                        className="shrink-0 rounded border border-white/[0.15] bg-[#121417] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.06]"
-                      >
-                        Switch to manual workload
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="submit"
-                    disabled={intakeLoading || description.trim().length < 15}
-                    className="rounded-md bg-emerald-400 px-4 py-2 text-sm font-medium text-zinc-950 transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {intakeLoading
-                      ? "Parsing workload..."
-                      : "Parse into workload"}
-                  </button>
-                  <span className="text-xs text-zinc-500">
-                    All cost math executes deterministically in TypeScript.
-                  </span>
-                </div>
-              </form>
+              <PlainEnglishIntakePanel
+                description={description}
+                onDescriptionChange={setDescription}
+                onSwitchToManual={() => setActiveTab("manual")}
+                onParsedLines={handleParsedIntakeLines}
+              />
             )}
           </div>
 
@@ -1524,74 +1349,14 @@ export default function BurnAuditApp() {
                   </div>
 
                   {analysis.totalSavings > 0 ? (
-                    <div className="h-44 w-full min-w-0">
-                      {hasMounted ? (
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart
-                            data={savingsShareData}
-                            layout="vertical"
-                            margin={{ top: 2, right: 14, left: 4, bottom: 2 }}
-                          >
-                            <XAxis
-                              type="number"
-                              domain={[0, 100]}
-                              stroke="#71717a"
-                              fontSize={11}
-                              tickLine={false}
-                              axisLine={{ stroke: "rgba(255,255,255,0.07)" }}
-                              tickFormatter={(val: number) => `${val}%`}
-                            />
-                            <YAxis
-                              type="category"
-                              dataKey="label"
-                              width={106}
-                              stroke="#a1a1aa"
-                              fontSize={11}
-                              tickLine={false}
-                              axisLine={false}
-                            />
-                            <Tooltip
-                              cursor={{ fill: "rgba(255,255,255,0.04)" }}
-                              contentStyle={{
-                                backgroundColor: "#181B20",
-                                borderColor: "rgba(255,255,255,0.12)",
-                                borderRadius: "0.375rem",
-                                color: "#f4f4f5",
-                                fontSize: "12px",
-                              }}
-                              formatter={(value, _name, item) => {
-                                const payload = item?.payload as
-                                  | SavingsShareDatum
-                                  | undefined;
-                                const pct = Number(value ?? 0);
-                                const amt = payload?.savingsUsd ?? 0;
-                                return [
-                                  `${formatMoney(amt, currency)}/mo (${pct}%)`,
-                                  "Savings",
-                                ];
-                              }}
-                            />
-                            <Bar
-                              dataKey="sharePct"
-                              minPointSize={6}
-                              barSize={14}
-                              radius={[0, 3, 3, 0]}
-                            >
-                              {savingsShareData.map((entry) => (
-                                <Cell
-                                  key={entry.lever}
-                                  fill={
-                                    entry.savingsUsd > 0
-                                      ? entry.fill
-                                      : "rgba(255,255,255,0.06)"
-                                  }
-                                />
-                              ))}
-                            </Bar>
-                          </BarChart>
-                        </ResponsiveContainer>
+                    <div ref={chartContainerRef} className="h-44 w-full min-w-0">
+                      {chartVisible ? (
+                        <SavingsShareChart
+                          data={savingsShareData}
+                          currency={currency}
+                        />
                       ) : (
-                        <div className="flex h-full items-center justify-center text-xs text-zinc-500">
+                        <div className="flex h-full items-center justify-center rounded border border-white/[0.05] bg-[#181B20]/40 text-xs text-zinc-500">
                           Loading breakdown...
                         </div>
                       )}
@@ -1948,266 +1713,13 @@ export default function BurnAuditApp() {
 
       {/* Export / Share Report Modal */}
       {shareOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="share-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-        >
-          <div className="w-full max-w-md rounded-lg border border-white/[0.1] bg-[#121417] p-5 text-zinc-100">
-            <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] pb-3">
-              <div>
-                <h2
-                  id="share-modal-title"
-                  className="text-sm font-semibold text-white"
-                >
-                  {shareModalMode === "price_drop"
-                    ? "Price-drop alerts for your stack"
-                    : shareModalMode === "meterline"
-                      ? "Request Meterline capacity pricing"
-                      : "Export & share audit report"}
-                </h2>
-                <p className="mt-0.5 text-xs text-zinc-400">
-                  Recomputes figures server-side; email and company details stay
-                  private off the public link.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close share dialog"
-                onClick={() => setShareOpen(false)}
-                className="rounded p-1 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {!shareResult ? (
-              <form onSubmit={handleShareSubmit} className="mt-4 space-y-4">
-                {analysis && (
-                  <div className="rounded-md border border-white/[0.07] bg-[#181B20] p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-zinc-400">
-                        Estimated savings ({currency})
-                      </span>
-                      <span className="font-mono font-semibold tabular-nums text-emerald-400">
-                        {formatMoney(analysis.totalSavings, currency)}/mo
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-2 text-zinc-400">
-                      <span>With Meterline (-20% capacity)</span>
-                      <span className="font-mono tabular-nums text-zinc-200">
-                        {formatMoney(analysis.finalMonthlyCost, currency)}/mo
-                      </span>
-                    </div>
-                    {analysis.showMeterlineCta && (
-                      <div className="mt-1.5 border-t border-white/[0.07] pt-1.5 text-[11px] text-zinc-400">
-                        Exceeds{" "}
-                        <span className="font-mono tabular-nums text-zinc-200">
-                          {formatMoney(METERLINE_CTA_THRESHOLD_USD, currency)}
-                        </span>
-                        /mo high-impact threshold.
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-zinc-300">
-                    {wantsMeterlineFollowup || wantsPriceDropAlert
-                      ? "Email address"
-                      : "Email me this report link — optional"}
-                  </span>
-                  <input
-                    type="email"
-                    required={wantsMeterlineFollowup || wantsPriceDropAlert}
-                    value={shareEmail}
-                    onChange={(e) => setShareEmail(e.target.value)}
-                    placeholder="you@company.com"
-                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
-                  />
-                </label>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-medium text-zinc-300">
-                      Company name (optional)
-                    </span>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      value={shareCompanyName}
-                      onChange={(e) => setShareCompanyName(e.target.value)}
-                      placeholder="Acme AI"
-                      className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
-                    />
-                  </label>
-
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-medium text-zinc-300">
-                      Role (optional)
-                    </span>
-                    <input
-                      type="text"
-                      maxLength={80}
-                      value={shareRole}
-                      onChange={(e) => setShareRole(e.target.value)}
-                      placeholder="CTO, Eng Lead, Founder"
-                      className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
-                    />
-                  </label>
-                </div>
-
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-zinc-300">
-                    Monthly LLM spend band (optional)
-                  </span>
-                  <select
-                    value={shareSpendBand}
-                    onChange={(e) => setShareSpendBand(e.target.value)}
-                    className="w-full rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 text-sm text-zinc-100 focus:border-white/30 focus:outline-none"
-                  >
-                    <option value="">Prefer not to say</option>
-                    <option value="< $500/mo">&lt; $500/mo</option>
-                    <option value="$500-$2,000/mo">$500–$2,000/mo</option>
-                    <option value="$2,000-$10,000/mo">$2,000–$10,000/mo</option>
-                    <option value="$10,000+/mo">$10,000+/mo</option>
-                  </select>
-                </label>
-
-                <label className="flex items-start gap-2.5 text-xs text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={wantsMeterlineFollowup}
-                    onChange={(e) =>
-                      setWantsMeterlineFollowup(e.target.checked)
-                    }
-                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0C0E] accent-emerald-400"
-                  />
-                  <span>
-                    Ask Meterline about committed-capacity pricing (optional —
-                    no autopay)
-                  </span>
-                </label>
-
-                <label className="flex items-start gap-2.5 text-xs text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={wantsPriceDropAlert}
-                    onChange={(e) => setWantsPriceDropAlert(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0C0E] accent-emerald-400"
-                  />
-                  <span>
-                    Tell me when prices drop for my stack (optional)
-                  </span>
-                </label>
-
-                <p className="text-[11px] leading-relaxed text-zinc-500">
-                  Estimates — run your own quality evals before downgrading.
-                  Meterline -20% reflects assumed committed-capacity pricing (not
-                  a promo coupon, no autopay).
-                  {currency !== "USD"
-                    ? " Provider billing is in USD; indicative FX rates checked 2026-12-18."
-                    : ""}
-                </p>
-
-                {shareError && (
-                  <div className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-[#181B20] p-3 text-xs text-rose-200">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                    <span>{shareError}</span>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShareOpen(false)}
-                    className="rounded-md border border-white/[0.08] px-3 py-1.5 text-xs font-medium text-zinc-300 hover:text-white"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={shareLoading}
-                    className="rounded-md bg-emerald-400 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {shareLoading
-                      ? "Saving report..."
-                      : "Save & generate link"}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="mt-4 space-y-4">
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-zinc-300">
-                    Shareable report link
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={shareResult.url}
-                      className="min-w-0 flex-1 rounded-md border border-white/[0.09] bg-[#0B0C0E] px-3 py-2 font-mono text-xs text-zinc-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleCopyShareUrl(shareResult.url)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.12] bg-[#181B20] px-3 py-2 text-xs font-medium text-zinc-100 hover:border-white/[0.25]"
-                    >
-                      {copiedLink ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="rounded-md border border-white/[0.08] bg-[#181B20] p-3 text-xs text-zinc-300">
-                  <div className="font-medium text-zinc-100">
-                    Email status:{" "}
-                    <span className="font-mono text-emerald-400">
-                      {shareResult.emailStatus}
-                    </span>
-                  </div>
-                  {shareResult.emailNote && (
-                    <p className="mt-1 text-zinc-400">
-                      {shareResult.emailNote}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShareResult(null)}
-                    className="text-xs text-zinc-400 hover:text-zinc-200"
-                  >
-                    Save another snapshot
-                  </button>
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={`/r/${shareResult.slug}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-400 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-300"
-                    >
-                      Open report
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <ShareReportModal
+          mode={shareModalMode}
+          currency={currency}
+          validLines={validLines}
+          analysis={analysis}
+          onClose={() => setShareOpen(false)}
+        />
       )}
     </div>
   );
