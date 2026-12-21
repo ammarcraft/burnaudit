@@ -145,7 +145,8 @@ sequenceDiagram
 | `src/app/api/reports/route.ts` | `POST /api/reports`: server recompute, Supabase insert, Resend email |
 | `src/app/r/[slug]/page.tsx`, `not-found.tsx` | Public PPR read-only report + OG/Twitter metadata |
 | `src/app/opengraph-image.tsx`, `src/app/r/[slug]/opengraph-image.tsx` | `1200x630` PNG OG cards via `next/og` + `src/lib/ogLogo.ts` |
-| `src/components/BurnAuditApp.tsx` | Interactive UI, `localStorage` persistence, Recharts, Share/Alert modal |
+| `src/components/BurnAuditApp.tsx`, `SavingsShareChart.tsx`, `PlainEnglishIntakePanel.tsx`, `ShareReportModal.tsx` | Interactive UI, `localStorage` persistence, lazy-loaded Recharts chart, Intake panel, and Share/Alert modal |
+| `next.config.ts` | `cacheComponents`, `partialPrefetching`, `optimizePackageImports`, and OG PNG tracing |
 | `src/lib/schema.ts`, `pricing.ts`, `costEngine.ts` | Zod schemas, 23-model catalog, deterministic sequential engine |
 | `src/lib/currency.ts`, `reportPresentation.ts`, `rateLimit.ts`, `supabaseAdmin.ts`, `ogLogo.ts` | FX formatting, humanized copy, rate limiter, DB client, OG PNG loader |
 | `supabase/schema.sql` | Postgres tables, `service_role` grants, RLS policies |

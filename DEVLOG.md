@@ -28,7 +28,15 @@ A day-by-day engineering diary capturing architectural choices, trade-offs, and 
 
 ---
 
-## Dec 20, 2026 — Credex Compliance Audit & Final Polish
+## Dec 20, 2026 — Credex Compliance Audit & Docs Tightening
 
-- **Phase 1 Fixes:** Updated `.github/workflows/ci.yml` to Node `22` (`push` to `main` + `pull_request`); added `localStorage` workload persistence in `BurnAuditApp.tsx`; added optional `companyName`, `role`, `monthlySpendBand`, and `wantsPriceDropAlert` fields to the Share/Alert modal + `supabase/schema.sql` + `POST /api/reports` (with graceful missing-column fallback); added `< $50/mo` price-drop signup button, prominent `> $1,000/mo` Meterline CTA, Twitter/X card metadata on `/r/[slug]`, and explicit `$5/day` Gemini cap enforcement in `rateLimit.ts`.
-- **Phase 2 Docs Tightening:** Audited and standardized all 14 root markdown files for exact brief structure and strict word counts.
+- **Phase 1 Fixes (`ecd3b4f`):** Updated `.github/workflows/ci.yml` to Node `22` (`push` to `main` + `pull_request`); added `localStorage` workload persistence in `BurnAuditApp.tsx`; added optional `companyName`, `role`, `monthlySpendBand`, and `wantsPriceDropAlert` fields to the Share/Alert modal + `supabase/schema.sql` + `POST /api/reports` (with graceful missing-column fallback); added `< $50/mo` price-drop signup button, prominent `> $1,000/mo` Meterline CTA, Twitter/X card metadata on `/r/[slug]`, and explicit `$5/day` Gemini cap enforcement in `rateLimit.ts`.
+- **Phase 2 Docs Tightening (`ecd3b4f`):** Audited and standardized all 14 root markdown files for exact brief structure and strict word counts.
+
+---
+
+## Dec 21, 2026 — Mobile QA, TBT Reduction, Chart Polish & Submission Media
+
+- **Mobile Layout & TBT (`56e2a8a`):** Fixed `390px` workload line-header overlap with a 2-row CSS Grid on `< sm` and separated the tab-bar line count; cut initial `/` JS from `1,163.3 KB` to `753.4 KB` by code-splitting `SavingsShareChart.tsx`, `PlainEnglishIntakePanel.tsx`, and `ShareReportModal.tsx` via `next/dynamic` (plus `IntersectionObserver` on the chart and `optimizePackageImports` in `next.config.ts`). Lifted InPrivate Lighthouse Mobile Performance from `84` to `95`.
+- **Chart Readability & Zero-Bar Fix (`2363fcf`, `d0136d0`):** Added `% · amount` readouts (`formatSharePctLabel`) and the sequential non-double-counting subtitle under `"Savings share by lever"`, removed fake minimum bar widths, fixed missing `Caching 0% · ₹0` rows caused by Recharts filtering `width === 0` bars without a custom `shape`, and added responsive x-axis ticks (`[0, 50, 100]` `< 640px`, `[0, 25, 50, 75, 100]` `sm+`).
+- **Media & Final Docs (`823811a`):** Embedded 10 desktop screenshots (`docs/screenshots/`), linked the 3m 25s Unlisted YouTube walkthrough (`https://youtu.be/3TbqUscF44g`), and finalized `README.md` and `BUILD_LOG.md`.
