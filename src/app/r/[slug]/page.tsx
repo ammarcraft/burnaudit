@@ -22,6 +22,7 @@ import {
   buildLedgerRows,
   buildSavingsShareData,
   formatPromoAlertForCurrency,
+  formatSharePctLabel,
 } from "@/lib/reportPresentation";
 import {
   getSupabaseAdmin,
@@ -277,40 +278,52 @@ async function SharedReportContent({ params }: PageProps) {
 
           {/* Horizontal Savings Share Bars */}
           <div className="rounded-lg border border-white/[0.07] bg-[#121417] p-5 lg:col-span-5">
-            <div className="mb-3 flex items-center justify-between text-xs">
-              <span className="font-medium text-zinc-200">
-                Savings share by lever
-              </span>
-              <span className="font-mono tabular-nums text-zinc-500">
-                % of total saved
-              </span>
+            <div className="mb-3 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-zinc-200">
+                  Savings share by lever
+                </span>
+                <span className="shrink-0 font-mono tabular-nums text-zinc-500">
+                  % of total saved
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-zinc-500">
+                Applied sequentially (no double-counting) — later levers act on
+                the smaller post-downgrade bill.
+              </p>
             </div>
 
             {analysis.totalSavings > 0 ? (
               <div className="space-y-3">
-                {savingsShareData.map((item) => (
-                  <div key={item.lever} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">{item.label}</span>
-                      <span className="font-mono tabular-nums text-zinc-300">
-                        {formatMoney(item.savingsUsd, currency)}/mo (
-                        {item.sharePct}%)
-                      </span>
+                {savingsShareData.map((item) => {
+                  const isZero = item.savingsUsd <= 0;
+                  return (
+                    <div key={item.lever} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-zinc-300">{item.label}</span>
+                        <span
+                          className={`shrink-0 font-mono tabular-nums ${
+                            isZero ? "text-zinc-500" : "text-zinc-200"
+                          }`}
+                        >
+                          {formatSharePctLabel(item)} ·{" "}
+                          {formatMoney(item.savingsUsd, currency)}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-sm bg-white/[0.05]">
+                        {!isZero && (
+                          <div
+                            className="h-full rounded-sm"
+                            style={{
+                              width: `${item.sharePct}%`,
+                              backgroundColor: item.fill,
+                            }}
+                          />
+                        )}
+                      </div>
                     </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-sm bg-white/[0.06]">
-                      <div
-                        className="h-full rounded-sm"
-                        style={{
-                          width:
-                            item.savingsUsd > 0
-                              ? `${Math.max(item.sharePct, 2)}%`
-                              : "0%",
-                          backgroundColor: item.fill,
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <p className="py-4 text-xs text-zinc-500">

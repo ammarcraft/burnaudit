@@ -60,7 +60,7 @@ import {
 const SavingsShareChart = dynamic(() => import("./SavingsShareChart"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-44 w-full items-center justify-center rounded border border-white/[0.05] bg-[#181B20]/40 text-xs text-zinc-500">
+    <div className="flex h-48 w-full items-center justify-center rounded border border-white/[0.05] bg-[#181B20]/40 text-xs text-zinc-500">
       Loading breakdown...
     </div>
   ),
@@ -1339,17 +1339,23 @@ export default function BurnAuditApp() {
 
                 {/* Horizontal Savings Share Breakdown (Recharts vertical-layout BarChart) */}
                 <div className="border-t border-white/[0.07] pt-3.5">
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="font-medium text-zinc-300">
-                      Savings share by lever
-                    </span>
-                    <span className="font-mono tabular-nums text-zinc-500">
-                      % of total saved
-                    </span>
+                  <div className="mb-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-zinc-300">
+                        Savings share by lever
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums text-zinc-500">
+                        % of total saved
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-snug text-zinc-500">
+                      Applied sequentially (no double-counting) — later levers
+                      act on the smaller post-downgrade bill.
+                    </p>
                   </div>
 
                   {analysis.totalSavings > 0 ? (
-                    <div ref={chartContainerRef} className="h-44 w-full min-w-0">
+                    <div ref={chartContainerRef} className="h-48 w-full min-w-0">
                       {chartVisible ? (
                         <SavingsShareChart
                           data={savingsShareData}

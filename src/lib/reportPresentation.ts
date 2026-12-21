@@ -221,6 +221,18 @@ export function buildSavingsShareData(
   });
 }
 
+export function formatSharePctLabel(
+  datum: Pick<SavingsShareDatum, "savingsUsd" | "sharePct">
+): string {
+  if (datum.savingsUsd <= 0 || datum.sharePct <= 0) {
+    return "0%";
+  }
+  if (datum.sharePct < 1) {
+    return `${datum.sharePct.toFixed(1)}%`;
+  }
+  return `${Math.round(datum.sharePct)}%`;
+}
+
 export function formatPromoAlertForCurrency(
   promoAlert: string,
   currency: CurrencyCode
