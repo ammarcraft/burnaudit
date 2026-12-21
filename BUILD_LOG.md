@@ -3,9 +3,9 @@
 - **Project:** BurnAudit (by Meterline)
 - **Live URL:** https://burnaudit.vercel.app/
 - **Repository:** https://github.com/ammarcraft/burnaudit
-- **Build Window:** Released `2026-12-15` · Deadline `2026-12-21 11:59 PM IST` · 6-day log mapped across `2026-12-16` through `2026-12-21` (total worked time **~14.5 hrs approx.** across active days)
+- **Build Window:** Released `2026-12-15` · Deadline `2026-12-21 11:59 PM IST` · 6-day log mapped across `2026-12-16` through `2026-12-21` (total worked time **~17.0 hrs approx.** across active days)
 
-> **Reconciliation with `git log`:** Assignment email arrived `2026-12-15`. Commit clusters span `2026-12-18 16:10–20:20 IST` (`fc18021`..`21eb715`), `2026-12-19 18:12–21:25 IST` (`6a64c2c`..`c1b3c5b`), and `2026-12-20 02:52+ IST` (Phase 1+2 audit). Off days (`Dec 16`, `Dec 17`, and buffer `Dec 21`) record `0` hours honestly.
+> **Reconciliation with `git log`:** Assignment email arrived `2026-12-15`. Commit clusters span `2026-12-18 16:10–20:20 IST` (`fc18021`..`21eb715`), `2026-12-19 18:12–21:25 IST` (`6a64c2c`..`c1b3c5b`), `2026-12-20 02:52+ IST` (`1f1a48c`, `ecd3b4f`), and `2026-12-21 16:05–16:24 IST` (`56e2a8a`..`d0136d0`). Off days (`Dec 16`, `Dec 17`) record `0` hours honestly.
 
 ---
 
@@ -92,19 +92,22 @@
 
 ## Day 6
 2026-12-21
-**Hours worked:** 0
+**Hours worked:** ~2.5 hrs (approx.)
 **Shipped today:**
-- Scheduled submission buffer day; no additional code work performed as of `2026-12-20`.
+- Fixed 390px mobile workload line-header overlap (2-row CSS Grid `< sm`) and tab-bar crowding, and reduced mobile TBT (`1,163.3 KB` to `753.4 KB` initial JS on `/`) by extracting and lazy-loading `SavingsShareChart.tsx` (Recharts + `IntersectionObserver`), `PlainEnglishIntakePanel.tsx`, and `ShareReportModal.tsx` via `next/dynamic`, removing `useHasMounted()` + redundant mount Zod/engine work in `BurnAuditApp.tsx`, and enabling `optimizePackageImports` in `next.config.ts` (`56e2a8a`).
+- Added exact percentage share and formatted active-currency labels (`formatSharePctLabel` in `src/lib/reportPresentation.ts`) plus the sequential non-double-counting subtitle directly below `"Savings share by lever"` in `BurnAuditApp.tsx`, `SavingsShareChart.tsx`, and `/r/[slug]/page.tsx`, removing fake minimum bar widths (`2363fcf`).
+- Fixed the missing `Caching 0% · ₹0` row label and track in `SavingsShareChart.tsx` (Recharts v3 dropped zero-width bars until given custom `renderBarShape` + `originalDataIndex` lookup) and switched x-axis ticks to responsive explicit intervals (`[0, 50, 100]` `< 640px` / `[0, 25, 50, 75, 100]` `sm+`) (`d0136d0`).
+- Verified InPrivate Lighthouse Mobile scores on live production (`95` Performance / `97` Accessibility / `100` Best Practices / `100` SEO; normal window with extensions `91` / `97` / `100` / `100`), captured 10 clean desktop screenshots in `docs/screenshots/`, uploaded the 3m 25s Unlisted YouTube walkthrough (`https://youtu.be/3TbqUscF44g`), and finalized `README.md` and `BUILD_LOG.md`.
 **Learned:**
-- N/A.
+- Testing at 390px in InPrivate Lighthouse Mobile catches TBT from statically bundled charting libraries and cramped header/axis geometry invisible on desktop; explicit `0%` labels and a sequential subtitle keep right-sizing-heavy charts clear, and Recharts v3 filters zero-width bars unless a custom `shape` is supplied.
 **Stuck on:**
-- N/A.
+- Initial Lighthouse Mobile Performance scored `84` from main-thread TBT before dynamic splitting (`-409.9 KB` initial JS lifted InPrivate Mobile to `95`), and YouTube Studio rejected literal angle brackets in `<slug>` inside the video description; both resolved before submission.
 **Tomorrow:**
-- Submission complete.
+- Submission complete — monitor live `https://burnaudit.vercel.app/` and `/r/[slug]` share links post-submission, and add OpenRouter + latency comparisons if continuing beyond Round 1.
 
 ---
 
 ## Summary of Verification & Incidents
 
-- **Local verification (`2026-12-20`):** `npm run lint` (`0`), `npm run typecheck` (`0`), `npm test` (`25/25` across 5 files, `0`), and `npm run build` (`0`, Next.js `16.5.3` Turbopack).
-- **Live checks (`https://burnaudit.vercel.app/`):** Plain-English Intake (`GEMINI_API_KEY`), Supabase inserts (`audit_reports`, `audit_leads`), Resend summary delivery (founder test inbox), `/r/[slug]`, `/opengraph-image`, `/r/[slug]/opengraph-image`, and INR export consistency verified prior to final Day 5 hardening.
+- **Local verification (`2026-12-21`):** `npm run lint` (`0`), `npm run typecheck` (`0`), `npm test` (`25/25` across 5 files, `0`), and `npm run build` (`0`, Next.js `16.5.3` Turbopack).
+- **Live checks (`https://burnaudit.vercel.app/`):** Plain-English Intake (`GEMINI_API_KEY`), Supabase inserts (`audit_reports`, `audit_leads`), Resend summary delivery (founder test inbox), `/r/[slug]`, `/opengraph-image`, `/r/[slug]/opengraph-image`, INR export consistency, and Lighthouse Mobile (`95` / `97` / `100` / `100` InPrivate) verified.

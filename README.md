@@ -9,13 +9,42 @@ BurnAudit is a free, deterministic LLM API cost audit for engineering leads and 
 
 ## Screenshots & Demo Video
 
-> **Pending user media additions:** Add the captured PNGs under `docs/screenshots/` and insert the recorded Loom/YouTube demo URL below before final submission.
+- **Demo Video (~3.5-minute walkthrough, 3m 25s):** [https://youtu.be/3TbqUscF44g](https://youtu.be/3TbqUscF44g) *(Unlisted YouTube walkthrough)*
+- **Lighthouse Mobile (verified `2026-12-21` on live production):**
+  - **InPrivate window:** `95` Performance · `97` Accessibility · `100` Best Practices · `100` SEO
+  - **Normal window (with browser extensions):** `91` Performance · `97` Accessibility · `100` Best Practices · `100` SEO
 
-- **Demo Video:** `Pending user upload — add final demo video URL here`
-- **Screenshots directory (`docs/screenshots/`):**
-  - `docs/screenshots/01-dashboard-desktop.png` *(add desktop 2-column audit view)*
-  - `docs/screenshots/02-plain-english-intake.png` *(add Plain-English Intake + `Estimated` badges view)*
-  - `docs/screenshots/03-shared-report-og.png` *(add `/r/[slug]` shared report + OG card preview)*
+### Desktop & Social Card Screenshots (`docs/screenshots/`)
+
+1. **Dashboard Overview & Multi-Line Manual Audit (`INR` mode)**  
+   ![BurnAudit 2-column desktop dashboard with multi-line editor, INR switcher, KPI summary, and Meterline threshold banner](./docs/screenshots/01-dashboard-desktop.png)
+
+2. **Workload Line #2 & Sequential Lever Chart**  
+   ![Expanded workload row alongside the horizontal Savings share by lever chart showing sequential percentage shares and INR amounts](./docs/screenshots/02-lever-chart-desktop.png)
+
+3. **Full-Width Sequential Optimization Ledger**  
+   ![Sequential non-double-counting optimization ledger table with expanded calculation methodology notes](./docs/screenshots/03-optimization-ledger.png)
+
+4. **Per-Line Top 3 Model Recommendations**  
+   ![Recommended models per workload line showing full untruncated model IDs, per-1M unit rates, trade-offs, and pricing doc links](./docs/screenshots/04-model-comparison.png)
+
+5. **Line #4 Recommendations & Pricing / FX Disclosure**  
+   ![Expanded Pricing notes and FX disclosure panel covering metered billing, DeepSeek off-peak, Groq non-stacking, Claude tokenizer, and Gemini 2027 alerts](./docs/screenshots/05-pricing-notes-fx.png)
+
+6. **Plain-English Intake Tab**  
+   ![Plain-English intake textarea with example prompt loaded for Gemini structured extraction](./docs/screenshots/06-plain-english-intake.png)
+
+7. **Parsed Intake Review with Estimated Field Badges**  
+   ![Parsed workload lines loaded into the Manual editor with Estimated badges highlighting inferred fields](./docs/screenshots/07-intake-parsed-review.png)
+
+8. **Meterline Capacity Pricing Request Modal**  
+   ![Request Meterline capacity pricing modal with optional email, company, role, spend band, and no-coupon/no-autopay disclosure](./docs/screenshots/08-meterline-lead-modal.png)
+
+9. **Export & Share Report Modal**  
+   ![Export and share audit report modal generating a server-recomputed /r/slug link with optional email and alert opt-ins](./docs/screenshots/09-export-share-modal.png)
+
+10. **OpenGraph Card (`1200x630` PNG)**  
+    ![Generated BurnAudit OpenGraph card showing the flame-bar logo mark and positioning summary](./docs/screenshots/10-opengraph-card.png)
 
 ---
 
